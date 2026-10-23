@@ -1,0 +1,30 @@
+# SMCstylus M2 Scaner – scan module magento-version.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Versiune Magento + vulnerabilități"
+description = "Raporteaza versiunea instalata (CLI + composer.lock) si ruleaza composer audit pe dependentele blocate"
+help = """
+Raportează versiunea Magento instalată din două surse independente (bin/magento --version și composer.lock) și rulează composer audit pe dependențele blocate ca să semnaleze vulnerabilitățile cunoscute (CVE) din pachetele instalate.
+Contează pentru că majoritatea compromiterilor Magento exploatează versiuni rămase în urmă cu un patch de securitate — compararea versiunii cu ultimul patch Adobe este primul lucru de confirmat pe {{site_name}}.
+Cum se citește: VERSIUNE și LOCK (info) arată versiunea detectată, pe care o compari manual cu ultimul patch 2.4.x publicat; ALERT_VULN (high) înseamnă că composer audit a găsit o vulnerabilitate cunoscută într-o dependență blocată și trebuie actualizată.
+Dacă apare «NOTE: composer indisponibil», auditul de dependențe nu a putut rula, dar versiunea tot se raportează din primele două surse.
+"""
+
+[[rule]]
+pattern = "ALERT_VULN"
+title = "Vulnerabilități cunoscute în dependențe"
+remediation = "Fă upgrade la ultimul patch 2.4.x cu pluginul composer require-commerce (NU composer require simplu — refuză metapachetul magento/product-community-edition). Procedura recomandată: mod mentenanță corect, durată orientativă ~30 de minute."
+
+[[rule]]
+pattern = "VERSION|LOCK"
+title = "Versiunea Magento instalată"
+remediation = "Compară cu ultimul patch Adobe publicat pentru linia 2.4.x; orice versiune în urmă cu un patch de securitate trebuie actualizată."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"VERSION:" = "VERSIUNE:"
+"NOTE: composer unavailable" = "NOTE: composer indisponibil"

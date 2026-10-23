@@ -1,0 +1,173 @@
+# SMCstylus M2 Scaner – scan module admin-hardening.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Întărirea panoului de administrare"
+description = "Verifică URL-ul de admin, autentificarea în doi pași (2FA) pe fiecare cont și setările de securitate ale conturilor de administrator"
+help = """
+Verifică patru lucruri care decid cât de greu e de spart panoul de administrare al {{site_name}}:
+1. URL-ul de admin (backend/frontName din app/etc/env.php) — «admin» sau «backend» sunt primele încercate de orice scaner de parole.
+2. Dacă modulul Magento_TwoFactorAuth e activ în app/etc/config.php.
+3. Ce conturi de administrator nu au un provider 2FA activat (tabela tfa_user_config). Configurația 2FA e criptată; modulul o decriptează local cu cheia din env.php doar ca să citească indicatorul «activ», fără să afișeze vreun secret. Un cont fără 2FA activat e periculos chiar și cu modulul pornit: primul care se loghează cu parola lui își înrolează propriul autentificator.
+4. Setările admin/security/password_lifetime (expirarea parolei, în zile), admin/security/lockout_failures (blocarea contului după parole greșite) și admin/security/admin_account_sharing (aceeași sesiune pe mai multe calculatoare). Valoarea se ia, în ordine, din env.php, config.php, baza de date (scope default) sau valoarea implicită Magento.
+Cum se citește: URL_ADMIN_PREVIZIBIL (medium), TFA_DEZACTIVAT (high), ADMIN_ACTIV_FARA_2FA (high), ADMIN_INACTIV_FARA_2FA (low), SETARE_SLABA (medium); VERIFICARE_OK (info) = verificări trecute; NEVERIFICAT (info) = configurația 2FA a contului nu a putut fi citită.
+Modulul nu schimbă nimic: schimbarea URL-ului de admin sau pornirea 2FA cer bin/magento și recompilare; comenzile exacte sunt în remediere.
+"""
+
+[[rule]]
+pattern = "TFA_DISABLED"
+title = "Autentificarea în doi pași (2FA) e oprită"
+remediation = "Fără 2FA, o parolă de administrator furată sau ghicită înseamnă acces complet la magazin. Pornește modulul din directorul Magento: bin/magento module:enable Magento_TwoFactorAuth Magento_AdminAdobeImsTwoFactorAuth, apoi bin/magento setup:upgrade, bin/magento setup:di:compile, bin/magento setup:static-content:deploy (în modul production) și bin/magento cache:flush. Alege providerii permiși cu bin/magento config:set twofactorauth/general/force_providers google. Fă-o într-o fereastră de mentenanță (bin/magento maintenance:enable / maintenance:disable). Butoanele «Activează 2FA» / «Dezactivează 2FA» rulează pe rând: mentenanță, module:enable/disable, setup:upgrade, setup:di:compile, setup:static-content:deploy, oprirea mentenanței — magazinul e offline câteva minute; dacă un pas eșuează, mentenanța rămâne pornită (bin/magento maintenance:disable o oprește)."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Activează 2FA (mentenanță câteva minute)"
+
+[[rule.action]]
+label = "Dezactivează 2FA (mentenanță câteva minute)"
+
+[[rule]]
+pattern = "ACTIVE_ADMIN_NO_2FA"
+title = "Conturi de administrator active fără 2FA activat"
+remediation = "La următoarea autentificare, Magento cere configurarea 2FA, dar oricine are parola contului își poate înrola propriul autentificator. Cere titularului contului să se logheze acum și să configureze 2FA; dacă nu-l recunoști sau nu mai e folosit, dezactivează contul din System > Permissions > All Users. Pentru a reseta 2FA unui cont: bin/magento security:tfa:reset <utilizator> <provider> (ex. google). Butonul «Dezactivează» de pe rând oprește contul până îi configurezi 2FA (se reactivează din admin). Pe fiecare rând, meniul «Acțiuni»: Dezactivează, Activează, Resetează 2FA, Șterge contul (rândurile se salvează înainte; «Restaurează» anulează)."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Dezactivează"
+
+[[rule.action]]
+label = "Activează"
+
+[[rule.action]]
+label = "Resetează 2FA"
+
+[[rule.action]]
+label = "Șterge contul"
+
+[[rule]]
+pattern = "ADMIN_INACTIVE_NO_2FA"
+title = "Conturi de administrator inactive fără 2FA activat"
+remediation = "Contul e dezactivat, deci nu se poate loga acum. Dacă e reactivat, oricine are parola lui își poate înrola propriul autentificator. Dacă nu mai e nevoie de cont, șterge-l din System > Permissions > All Users. Butonul «Șterge contul» de pe rând îl șterge (doar dacă e inactiv); rândul se salvează înainte, deci ștergerea se poate anula cu «Restaurează». Pe fiecare rând, meniul «Acțiuni»: Dezactivează, Activează, Resetează 2FA, Șterge contul (rândurile se salvează înainte; «Restaurează» anulează)."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Dezactivează"
+
+[[rule.action]]
+label = "Activează"
+
+[[rule.action]]
+label = "Resetează 2FA"
+
+[[rule.action]]
+label = "Șterge contul"
+
+[[rule]]
+pattern = "PREDICTABLE_ADMIN_URL"
+title = "URL-ul panoului de administrare e cel implicit"
+remediation = "Scanerele de parole încearcă întâi /admin și /backend. Schimbă URL-ul din directorul Magento: bin/magento setup:config:set --backend-frontname=\"<nume_greu_de_ghicit>\" (doar litere, cifre și _), apoi bin/magento cache:flush. Comanda scrie în app/etc/env.php; anunță noul URL celor care folosesc panoul. Nu înlocuiește 2FA, doar reduce zgomotul. Butonul «Schimbă URL-ul» alege un nume aleator (admin_ + 12 caractere), îl scrie în env.php și golește cache-ul; noul URL apare în rezultat și în cardul site-ului — notează-l înainte de a închide fereastra. «Schimbă URL-ul» cere numele nou (litere, cifre, _ . -) sau, gol, alege unul aleator; noul URL apare în rezultat și în cardul site-ului."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Schimbă URL-ul"
+input = "Numele nou (gol = aleator)"
+
+[[rule]]
+pattern = "WEAK_SETTING"
+title = "Setări de securitate slabe pentru conturile de administrator"
+remediation = "Setează valorile recomandate din directorul Magento: bin/magento config:set admin/security/lockout_failures 6 (blocarea contului după 6 parole greșite; 0 sau gol o oprește), bin/magento config:set admin/security/password_lifetime 90 (expirarea parolei în zile; gol o oprește) și bin/magento config:set admin/security/admin_account_sharing 0 (o singură sesiune pe cont), apoi bin/magento cache:flush. Dacă valoarea vine din env.php sau config.php, schimb-o acolo — are prioritate față de baza de date. Butonul «Aplică recomandat» rulează bin/magento config:set cu valoarea din coloana Recomandat; dacă setarea e fixată în env.php sau config.php, comanda refuză și trebuie schimbată acolo. «Aplică recomandat» scrie valoarea din coloana Recomandat; «Setează altă valoare» cere valoarea (cifre). Ambele rulează bin/magento config:set (refuză dacă setarea e fixată în env.php/config.php)."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Aplică recomandat"
+
+[[rule.action]]
+label = "Setează altă valoare"
+input = "Valoarea nouă"
+
+[[rule]]
+pattern = "ADMIN_URL |"
+title = "URL-ul de administrare"
+remediation = "URL-ul de administrare e personalizat. «Schimbă URL-ul» cere numele nou (litere, cifre, _ . -) sau, gol, alege unul aleator; noul URL apare în rezultat și în cardul site-ului."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Schimbă URL-ul"
+input = "Numele nou (gol = aleator)"
+
+[[rule]]
+pattern = "MODULE_2FA |"
+title = "Modulul 2FA"
+remediation = "Modulul de autentificare în doi pași e activ. Butoanele «Activează 2FA» / «Dezactivează 2FA» rulează pe rând: mentenanță, module:enable/disable, setup:upgrade, setup:di:compile, setup:static-content:deploy, oprirea mentenanței — magazinul e offline câteva minute; dacă un pas eșuează, mentenanța rămâne pornită (bin/magento maintenance:disable o oprește)."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Activează 2FA (mentenanță câteva minute)"
+
+[[rule.action]]
+label = "Dezactivează 2FA (mentenanță câteva minute)"
+
+[[rule]]
+pattern = "ACCOUNT_2FA_OK|ACCOUNT_UNVERIFIED"
+title = "Conturile de administrator și 2FA"
+remediation = "CONT_2FA_OK = contul are un provider 2FA activat. CONT_NEVERIFICAT = configurația 2FA nu a putut fi citită. Pe fiecare rând, meniul «Acțiuni»: Dezactivează, Activează, Resetează 2FA, Șterge contul (rândurile se salvează înainte; «Restaurează» anulează)."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Dezactivează"
+
+[[rule.action]]
+label = "Activează"
+
+[[rule.action]]
+label = "Resetează 2FA"
+
+[[rule.action]]
+label = "Șterge contul"
+
+[[rule]]
+pattern = "SETTING_OK"
+title = "Setări de securitate în regulă"
+remediation = "Valorile sunt în intervalul recomandat. «Aplică recomandat» scrie valoarea din coloana Recomandat; «Setează altă valoare» cere valoarea (cifre). Ambele rulează bin/magento config:set (refuză dacă setarea e fixată în env.php/config.php)."
+header = "Tip | ID | Verificare | Valoare | Recomandat"
+
+[[rule.action]]
+label = "Aplică recomandat"
+
+[[rule.action]]
+label = "Setează altă valoare"
+input = "Valoarea nouă"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"TFA_DISABLED" = "TFA_DEZACTIVAT"
+"ACTIVE_ADMIN_NO_2FA" = "ADMIN_ACTIV_FARA_2FA"
+"PREDICTABLE_ADMIN_URL" = "URL_ADMIN_PREVIZIBIL"
+"WEAK_SETTING" = "SETARE_SLABA"
+"ADMIN_URL |" = "URL_ADMIN |"
+"MODULE_2FA" = "MODUL_2FA"
+"ACCOUNT_2FA_OK" = "CONT_2FA_OK"
+"ACCOUNT_UNVERIFIED" = "CONT_NEVERIFICAT"
+"SETTING_OK" = "SETARE_OK"
+"Admin URL (" = "URL admin ("
+" (custom)" = " (personalizat)"
+"hard-to-guess name" = "nume greu de ghicit"
+"| missing | hard-to-guess name" = "| lipsă | nume greu de ghicit"
+"| enabled | enabled" = "| activ | activ"
+"| disabled | enabled" = "| dezactivat | activ"
+"| missing | enabled" = "| lipsă | activ"
+" (inactive)" = " (inactiv)"
+"2FA provider activated" = "provider 2FA activat"
+"2FA activated: " = "2FA activat: "
+"2FA not configured" = "2FA neconfigurat"
+"not configured" = "neconfigurat"
+"table tfa_user_config missing" = "tabela tfa_user_config lipsește"
+"unreadable configuration" = "configurație ilizibilă"
+" days (" = " zile ("
+" (default)" = " (implicit)"
+" (database)" = " (baza de date)"
+"| empty " = "| gol "
+"ADMIN_INACTIVE_NO_2FA" = "ADMIN_INACTIV_FARA_2FA"

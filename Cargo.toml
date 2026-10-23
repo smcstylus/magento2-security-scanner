@@ -1,0 +1,36 @@
+[package]
+name = "smc-m2-scanner"
+version = "1.14.1"
+edition = "2021"
+description = "Desktop app that audits Magento 2 shops over SSH: security scans, AI-text and review clean-up, and a guarded AI assistant"
+license = "MIT"
+authors = ["Mihai Calin Simion <simion.mihai.calin@gmail.com> (https://smcstylus.com)"]
+homepage = "https://github.com/smcstylus/magento2-security-scanner"
+repository = "https://github.com/smcstylus/magento2-security-scanner"
+rust-version = "1.88"
+readme = "README.md"
+keywords = ["magento", "security", "audit", "ssh", "egui"]
+categories = ["development-tools", "gui"]
+
+[[bin]]
+name = "SMCstylus-m2-scaner"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+egui_extras = { version = "0.31", features = ["svg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+anyhow = "1"
+ureq = { version = "2", features = ["json"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+include_dir = "0.7"
+image = { version = "0.25", default-features = false, features = ["png"] }
+regex = "1"
+
+[profile.release]
+strip = true
+lto = "thin"

@@ -1,0 +1,158 @@
+# SMCstylus M2 Scaner – scan module rest-anonymous-write.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "rest-anonymous-write"
+version = "2.0.0"
+icon = "plug"
+name = "Anonymous REST routes that modify data"
+description = "Inventories the REST API routes marked anonymous and separates the ones that WRITE (POST/PUT/DELETE/PATCH) from the ones that only read"
+category = "web"
+kind = "surface"
+timeout_secs = 180
+help = """
+Reads every webapi.xml file and lists the REST routes declared «anonymous» (reachable without a token or a session). For every route that WRITES it says whether the standard store uses it and what to do: REST_SAFE_TO_BLOCK = not used by the store in the browser, safe to block if you have no mobile/headless app; REST_DEPENDS = needed only for a specific feature (written in the Recommendation column); REST_THIRD_PARTY = added by a third-party module, check it first; REST_NEEDED = used by the checkout, not blocked (no button). The Blocked column shows whether a rule already exists in .htaccess (from the app or manual). Magento has no admin screen to switch REST routes off — so the block is made in .htaccess, on the exact method and path.
+"""
+
+[script]
+shell = '''
+cd {{magento_root}} || exit 2
+
+# A REST route declares its permission in webapi.xml. «anonymous» = reachable
+# without a token and without a session. For every route that WRITES, the module says
+# whether the standard store (the Luma/Porto checkout) uses it, whether it is safe
+# to block or whether it depends on the apps you use.
+# dev/tests holds fixture modules that are not installed (routes that answer 404).
+# rk = the display order of the recommendations inside a category.
+SCAN=$(find vendor app/code -name "webapi.xml" 2>/dev/null \
+       | grep -vE "/dev/tests/|/_files/|/Test/")
+[ -z "$SCAN" ] && { echo "NOTE: no webapi.xml found"; exit 0; }
+HT=$(cat .htaccess pub/.htaccess 2>/dev/null)
+
+echo "$SCAN" | while read -r f; do
+  awk -v MOD="$f" '
+    /<route[[:space:]]/ {
+      url = ""; meth = "";
+      if (match($0, /url="[^"]*"/))    { url  = substr($0, RSTART+5, RLENGTH-6) }
+      if (match($0, /method="[^"]*"/)) { meth = substr($0, RSTART+8, RLENGTH-9) }
+    }
+    /resource[[:space:]]+ref="anonymous"/ {
+      if (url == "") next
+      m = MOD; sub(/\/etc\/webapi\.xml$/, "", m); sub(/.*\//, "", m)
+      third = (MOD !~ /^vendor\/magento\//)
+      if (meth == "POST" || meth == "PUT" || meth == "DELETE" || meth == "PATCH") {
+      if ((meth=="POST" || "POST"=="*") && url ~ /^\/V1\/customers\/isEmailAvailable$/) { cat="NEEDED"; rk=1; rec="needed: the checkout checks whether the e-mail already has an account" }
+      else if (url ~ /^\/V1\/guest-carts\/:cartId\/(estimate-shipping-methods|shipping-information|payment-information|set-payment-information|totals-information|billing-address|selected-payment-method|collect-totals)$/) { cat="NEEDED"; rk=3; rec="needed: the shipping and payment steps of the checkout" }
+      else if (url ~ /^\/V1\/guest-carts\/:cartId\/coupons/) { cat="NEEDED"; rk=2; rec="needed: the discount code in the checkout" }
+      else if ((meth=="POST" || "POST"=="*") && url ~ /^\/V1\/customers$/) { cat="SAFE"; rk=4; rec="safe: the store\047s registration uses the form, not the API — this route lets anyone create accounts without visiting the site" }
+      else if (url ~ /^\/V1\/customers\/(resetPassword|password)$/) { cat="SAFE"; rk=5; rec="safe: the store\047s password reset uses the form" }
+      else if ((meth=="POST" || "POST"=="*") && url ~ /^\/V1\/guest-carts$/) { cat="SAFE"; rk=2; rec="safe: the standard cart is created by «Add to cart»; bots create thousands of carts through this route" }
+      else if (url ~ /^\/V1\/guest-carts\/:cartId\/items/) { cat="SAFE"; rk=1; rec="safe: the store\047s cart uses forms; this route is the classic path for uploading files (webshells) through product options" }
+      else if ((meth=="POST" || "POST"=="*") && url ~ /^\/V1\/integration\/customer\/token$/) { cat="SAFE"; rk=3; rec="safe if you have no mobile app: customer login through the API — a target for password guessing" }
+      else if ((meth=="PUT" || "PUT"=="*") && url ~ /^\/V1\/guest-carts\/:cartId\/order$/) { cat="DEPENDS"; rk=5; rec="depends: placing the order through the API is used only by headless apps (the standard checkout uses payment-information)" }
+      else if (url ~ /^\/V1\/guest-carts\/:cartId\/gift-message/) { cat="DEPENDS"; rk=2; rec="depends: used only if gift messages are enabled in the checkout" }
+      else if ((meth=="POST" || "POST"=="*") && url ~ /^\/V1\/integration\/admin\/token$/) { cat="DEPENDS"; rk=1; rec="depends: only if an external app logs in with an admin username and password (OAuth integrations don\047t need it); otherwise it is a target for guessing admin passwords" }
+      else if (url ~ /^\/V1\/tfa\//) { cat="DEPENDS"; rk=4; rec="depends: the 2FA step of admin login through the API — useless if you block /V1/integration/admin/token" }
+      else if (third) { cat="THIRD"; rk=1; rec="to check: a route added by a third-party module — see in its code whether the store uses it (e.g. a price calculator on the product page) before blocking it" }
+      else { cat="DEPENDS"; rk=3; rec="depends: not used by the standard checkout; check whether an app or an integration uses it" }
+        printf "%s|%02d|%s\t%s\t%s\t%s\n", cat, rk, rec, meth, url, m
+      } else
+        printf "rest_anon_read: %s %s\n", meth, url
+      url = ""
+    }
+  ' "$f"
+done | sort -u | while IFS="$(printf '\t')" read -r cat meth url m; do
+  case "$cat" in
+    rest_anon_read*) printf '%s\n' "$cat"; continue ;;
+  esac
+  c=${cat%%|*}; rec=${cat#*|*|}
+  # blocked? the app's comment or a manual rule on the exact route
+  if printf '%s' "$HT" | grep -qF "# route: $meth $url"; then st="yes"
+  elif printf '%s' "$HT" | grep -F "THE_REQUEST" | grep -F "^$meth" | grep -qF "${url#/}/?("; then st="yes (manual)"
+  else st="no"; fi
+  case "$c" in
+    NEEDED) mk=REST_NEEDED ;;
+    SAFE) mk=REST_SAFE_TO_BLOCK ;;
+    THIRD) mk=REST_THIRD_PARTY ;;
+    *) mk=REST_DEPENDS ;;
+  esac
+  printf '%s | %s | %s | %s | %s | %s\n' "$mk" "$meth" "$url" "$m" "$st" "$rec"
+done
+
+TOTAL=$(echo "$SCAN" | xargs grep -ch "<route " 2>/dev/null | awk '{s+=$1} END {print s+0}')
+echo "summary: $TOTAL REST routes in total"
+'''
+
+[[rule]]
+when = "regex"
+pattern = "REST_SAFE_TO_BLOCK"
+severity = "high"
+title = "Anonymous REST routes the standard store does not use — safe to block"
+header = "Type | Method | Route | Module | Blocked | Recommendation"
+remediation = "The store in the browser (Luma/Porto theme) does not use these routes: registration, password reset and the cart go through the site's forms, not the API. They exist for mobile apps and headless stores, and until then they are just an open door: creating accounts without visiting the site, thousands of carts created by bots, uploading files through product options, guessing customer passwords. If you have no mobile or headless app, block them. «Block route» adds to the site's .htaccess a rule that answers 403 to exactly this method and path (parameters such as :cartId match any value), without touching neighbouring routes; «Unblock route» removes it. What happens after blocking: any app that used the route gets 403 — the store in the browser is not affected for the routes marked «safe», but a mobile app, a headless/PWA front end or an integration that used it would stop working. If something stops working after a block, unblock the route from the same table. Careful: many of these operations also exist in GraphQL (/graphql, e.g. account creation); blocking the REST route does not stop them there."
+
+[[rule.action]]
+label = "Block route"
+fix = "BLOCKROUTE: {cell:1} {cell:2}"
+
+[[rule.action]]
+label = "Unblock route"
+fix = "UNBLOCKROUTE: {cell:1} {cell:2}"
+
+[[rule]]
+when = "regex"
+pattern = "REST_THIRD_PARTY"
+severity = "high"
+title = "Anonymous write REST routes added by third-party modules"
+header = "Type | Method | Route | Module | Blocked | Recommendation"
+remediation = "Magento core routes go through a security review; these were added by modules installed later, without showing up in the interface. Before blocking, check in the module's code whether the store uses it (for example a price calculator on the product page that sends requests to the API) — if you block it and it was in use, that feature stops. If the module is not used at all, disabling it is the complete solution. «Block route» adds to the site's .htaccess a rule that answers 403 to exactly this method and path (parameters such as :cartId match any value), without touching neighbouring routes; «Unblock route» removes it. What happens after blocking: any app that used the route gets 403 — the store in the browser is not affected for the routes marked «safe», but a mobile app, a headless/PWA front end or an integration that used it would stop working. If something stops working after a block, unblock the route from the same table. Careful: many of these operations also exist in GraphQL (/graphql, e.g. account creation); blocking the REST route does not stop them there."
+
+[[rule.action]]
+label = "Block route"
+fix = "BLOCKROUTE: {cell:1} {cell:2}"
+
+[[rule.action]]
+label = "Unblock route"
+fix = "UNBLOCKROUTE: {cell:1} {cell:2}"
+
+[[rule]]
+when = "regex"
+pattern = "REST_DEPENDS"
+severity = "medium"
+title = "Anonymous REST routes that depend on how you use the store"
+header = "Type | Method | Route | Module | Blocked | Recommendation"
+remediation = "The standard checkout does not use them, but they may be needed for a specific feature: gift messages, placing the order from a headless app, admin login through the API (username + password, with the 2FA steps). The Recommendation column says what each one depends on. If you don't use the feature, blocking closes a target for attacks (e.g. guessing admin passwords through the API). «Block route» adds to the site's .htaccess a rule that answers 403 to exactly this method and path (parameters such as :cartId match any value), without touching neighbouring routes; «Unblock route» removes it. What happens after blocking: any app that used the route gets 403 — the store in the browser is not affected for the routes marked «safe», but a mobile app, a headless/PWA front end or an integration that used it would stop working. If something stops working after a block, unblock the route from the same table. Careful: many of these operations also exist in GraphQL (/graphql, e.g. account creation); blocking the REST route does not stop them there."
+
+[[rule.action]]
+label = "Block route"
+fix = "BLOCKROUTE: {cell:1} {cell:2}"
+
+[[rule.action]]
+label = "Unblock route"
+fix = "UNBLOCKROUTE: {cell:1} {cell:2}"
+
+[[rule]]
+when = "regex"
+pattern = "REST_NEEDED"
+severity = "info"
+title = "Anonymous REST routes the checkout needs — don't block them"
+header = "Type | Method | Route | Module | Blocked | Recommendation"
+remediation = "The checkout in the browser uses them for the e-mail check, shipping, payment, totals and the discount code. If you blocked them, customers could no longer place orders as guests — that's why there is no block button here. Their protection comes from Magento's validation and from monitoring (IP Scanner, Attack probes)."
+
+[[rule]]
+when = "regex"
+pattern = "rest_anon_read"
+severity = "info"
+title = "Anonymous REST routes that only read"
+remediation = "Usually intentional (public catalog, shipping information). Still check whether any of them exposes data that should not be public."
+max_evidence = 25
+
+[[rule]]
+when = "regex"
+pattern = "summary:"
+severity = "info"
+title = "Size of the REST surface"
+remediation = "Magento offers no screen in the admin where you can see the list of REST routes and switch off the unused ones. The total number shows how large the surface is that you cannot control from the interface."

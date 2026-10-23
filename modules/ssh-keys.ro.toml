@@ -1,0 +1,28 @@
+# SMCstylus M2 Scaner – scan module ssh-keys.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Chei SSH autorizate"
+description = "Inventariază cheile din ~/.ssh/authorized_keys: amprentă, chei RSA slabe și chei fără etichetă de proprietar."
+help = """
+Inventariază cheile din ~/.ssh/authorized_keys al contului și calculează pentru fiecare amprenta cu ssh-keygen. Fiecare cheie de acolo dă acces shell complet la cont fără parolă, deci o cheie necunoscută sau a cuiva care a plecat e o ușă din spate permanentă — exact genul de acces pe care un atacator și-l lasă după intrare.
+UNLABELED_KEY (medium) marchează cheile pe care nu le poți atribui nimănui: fără comentariu propriu (ultimul câmp al cheii) ȘI fără o linie „#nume\" deasupra lor în fișier. O cheie cu un comentariu real (ex. „nume@calculator\") e considerată etichetată și nu apare aici. WEAK_KEY (low) marchează cheile RSA sub 3072 de biți, sub pragul recomandat azi.
+Linia KEY listează fiecare cheie autorizată (info) ca s-o confrunți cu persoana care o revendică. Confirmă fiecare cheie cu proprietarul; tot ce nimeni nu recunoaște se scoate din authorized_keys.
+"""
+
+[[rule]]
+pattern = "UNLABELED_KEY"
+title = "Chei SSH fără etichetă de proprietar"
+remediation = "O cheie fără proprietar scris (nici comentariu propriu, nici o linie «#nume» deasupra ei în authorized_keys) nu poate fi atribuită nimănui — exact genul de cheie pe care un atacator o lasă în urmă, sau o cheie uitată de la un furnizor anterior. Confirmă cu cine o revendică; dacă nimeni, scoate-o. Când o pui la loc, adaugă-i o etichetă."
+
+[[rule]]
+pattern = "WEAK_KEY"
+title = "Chei RSA sub 3072 biți"
+remediation = "Cheile RSA sub 3072 biți sunt sub pragul recomandat actual. Cere proprietarului o cheie nouă (Ed25519 sau RSA 4096) și scoate-o pe cea veche."
+
+[[rule]]
+title = "Verifică manual fiecare cheie"
+remediation = "Lista completă a cheilor autorizate pe cont. Confirmă cu fiecare persoană că își recunoaște cheia; tot ce nu e recunoscut se elimină."

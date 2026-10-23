@@ -1,0 +1,164 @@
+# SMCstylus M2 Scaner – scan module upload-validators.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "upload-validators"
+version = "1.1.0"
+icon = "upload"
+name = "Validation of uploaded files"
+description = "Checks every uploader in the installation: whether it uses an extension whitelist, a blacklist, or nothing; and whether the file name comes from the client"
+category = "web"
+kind = "surface"
+timeout_secs = 420
+help = """
+Inventories every file uploader in the installation (core and third-party modules, found through UploaderFactory and File\\Uploader) and classifies it by how it validates the extension: whitelist (setAllowedExtensions — safe), nothing, or Magento's default blacklist for file-type product options; it separately flags the uploaders that keep the name chosen by the client.
+It matters because a whitelist accepts only known extensions (jpg,png,...), whereas the default blacklist has just two entries (php,exe), so .php7/.php8/.pht/.phar/.phtml get through — exactly the extensions used for webshells.
+How to read it, depending on who can reach the uploader: UPLOADER_PUBLIC_NO_ALLOWLIST (high) is reachable from the frontend without a whitelist, the most dangerous; CORE_DENYLIST (high) flags the reliance on the default blacklist; CLIENT_SUPPLIED_NAME (medium) lets the client choose the extension; UPLOADER_ADMIN_NO_ALLOWLIST and UPLOADER_NO_ALLOWLIST (low) require an admin account.
+The “summary” line (info) counts how many uploaders out of the total use an extension whitelist — on {{site_name}} it is the baseline for the rest of the findings.
+"""
+
+[script]
+shell = '''
+cd {{magento_root}} || exit 2
+eval "$({{php_bin}} -r '$e = include "app/etc/env.php"; $d = $e["db"]["connection"]["default"]; printf("export MYSQL_PWD=%s; H=%s; U=%s; D=%s; P=%s\n", escapeshellarg($d["password"]), escapeshellarg($d["host"]), escapeshellarg($d["username"]), escapeshellarg($d["dbname"]), escapeshellarg($e["db"]["table_prefix"] ?? ""));')"
+q() { mysql -h"$H" -u"$U" "$D" -N -B -e "$1" 2>/dev/null; }
+
+# --- 1. Magento's denylist for file-type product options
+# (the value from the database, otherwise the default from config.xml).
+FORB=$(q "SELECT value FROM ${P}core_config_data WHERE path = 'catalog/custom_options/forbidden_extensions' AND scope = 'default'")
+[ -z "$FORB" ] && FORB=$(sed -n 's/.*<forbidden_extensions>\([^<]*\)<.*/\1/p' \
+        vendor/magento/module-catalog/etc/config.xml 2>/dev/null | head -1)
+if [ -n "$FORB" ]; then
+  N=$(echo "$FORB" | tr ',' '\n' | grep -c .)
+  case ",$FORB," in
+    *,phar,*) ;;
+    *) echo "CORE_DENYLIST | catalog/custom_options/forbidden_extensions | $FORB | $N" ;;
+  esac
+fi
+
+# --- 2. The pub/media folders the frontend uploads write to:
+# STATE | permission | folder | used by | recommended
+OPT=$(q "SELECT COUNT(*) FROM ${P}catalog_product_option WHERE type = 'file'")
+ATTR() { q "SELECT COUNT(*) FROM ${P}eav_attribute a JOIN ${P}eav_entity_type t ON t.entity_type_id = a.entity_type_id WHERE t.entity_type_code = '$1' AND a.frontend_input IN ('file', 'image')"; }
+CUST=$(ATTR customer); ADDR=$(ATTR customer_address)
+for pair in "custom_options:${OPT:-0}:file-type product options" \
+            "customer_address:${ADDR:-0}:file-type address attributes" \
+            "customer:${CUST:-0}:file-type customer attributes"; do
+  dir=${pair%%:*}; rest=${pair#*:}; n=${rest%%:*}; what=${rest#*:}
+  f="$PWD/pub/media/$dir"
+  [ -d "$f" ] || continue
+  perm=$(stat -c '%a' "$f")
+  if [ "$n" -gt 0 ] 2>/dev/null; then
+    echo "FOLDER_IN_USE | $perm | $f | $n $what | $perm"
+  elif [ "$perm" = "555" ]; then
+    echo "FOLDER_LOCKED | $perm | $f | nothing | 555"
+  else
+    echo "FOLDER_OPEN | $perm | $f | nothing | 555"
+  fi
+done
+
+# --- 3. Every file that uploads files, from the core and from third-party modules.
+FILES=$(grep -rlF --include="*.php" \
+          -e "UploaderFactory" -e "File\Uploader" \
+          app/code vendor 2>/dev/null \
+        | grep -vE "/Test/|/tests/|/dev/tests/" | sort -u)
+
+if [ -z "$FILES" ]; then
+  echo "NOTE: no uploader found (unusual install?)"
+  exit 0
+fi
+
+# the module from the path: vendor/<v>/<m>/... or app/code/<V>/<M>/...
+mod() { case "$1" in vendor/*) echo "$1" | cut -d/ -f2,3 ;; app/code/*) echo "$1" | cut -d/ -f3,4 ;; *) echo "-" ;; esac; }
+TOTAL=0; ALLOW=0
+for f in $FILES; do
+  TOTAL=$((TOTAL+1))
+  REL=${f#./}
+  if grep -qF "setAllowedExtensions" "$f" 2>/dev/null; then
+    ALLOW=$((ALLOW+1))
+    continue
+  fi
+  # No allowlist. We split by who can reach it.
+  case "$REL" in
+    *Adminhtml*|*/adminhtml/*)
+      echo "UPLOADER_ADMIN_NO_ALLOWLIST | $(mod "$REL") | $REL" ;;
+    *Controller*|*/frontend/*|*Model/Product/Option*|*Customer*)
+      echo "UPLOADER_PUBLIC_NO_ALLOWLIST | $(mod "$REL") | $REL" ;;
+    *)
+      echo "UPLOADER_NO_ALLOWLIST | $(mod "$REL") | $REL" ;;
+  esac
+done
+
+# --- 4. The file name chosen by the client (no renaming on the server).
+grep -rlF --include="*.php" "setAllowRenameFiles(false)" app/code vendor 2>/dev/null \
+  | grep -vE "/Test/|/tests/" | head -20 | while read -r f; do
+    echo "CLIENT_SUPPLIED_NAME | $(mod "$f") | $f"
+  done
+
+echo "summary: $TOTAL uploaders, $ALLOW with an extension allowlist"
+'''
+
+[[rule]]
+when = "regex"
+pattern = "FOLDER_OPEN"
+severity = "high"
+title = "Upload folder open for writing, but unused"
+header = "Status | Permission | Folder | Used by | Recommended"
+fix = "chmod {cell:4} {path}"
+fix_scope = "pub/media"
+fix_label = "Lock (555)"
+remediation = "The folder receives files from visitors (anonymous uploads), but no feature of the store uses it — exactly where webshells land. The button sets 555 (nobody can write there any more). If you later enable a real upload feature (product options or file-type attributes), give write access back (755) from Settings > Folders."
+
+[[rule]]
+when = "regex"
+pattern = "FOLDER_IN_USE|FOLDER_LOCKED"
+severity = "info"
+title = "Upload folders: in use or already locked"
+header = "Status | Permission | Folder | Used by | Recommended"
+remediation = "FOLDER_IN_USE: the store has features that write there, so the folder must stay open — protection comes from the extension allowlist and from the pub/media .htaccess that blocks PHP execution. FOLDER_LOCKED: the folder is already 555, nothing can write to it any more."
+
+[[rule]]
+when = "regex"
+pattern = "UPLOADER_PUBLIC_NO_ALLOWLIST"
+header = "Type | Module | File"
+severity = "high"
+title = "Uploader reachable from the frontend, without an extension whitelist"
+remediation = "These are the places through which a visitor can put a file on the server without the extension being checked against a whitelist. Check each one: if the feature is not in use, block writing to its directory (chmod 555 on the folder under pub/media) — this is a common entry point for webshells. If the feature IS in use, enforce a whitelist (jpg,jpeg,png,gif,pdf), re-encode the images and save under a server-generated name."
+
+[[rule]]
+when = "regex"
+pattern = "CORE_DENYLIST"
+header = "Type | Setting | Value | Entries"
+fix = """SQL: INSERT INTO {{prefix}}core_config_data (scope, scope_id, path, value) VALUES ('default', 0, 'catalog/custom_options/forbidden_extensions', 'php,php2,php3,php4,php5,php6,php7,php8,phtml,pht,phar,phps,inc,cgi,pl,py,sh,bash,exe,com,bat,cmd,js,jsp,asp,aspx,htaccess,htm,html,shtml,svg,xml') ON DUPLICATE KEY UPDATE value = VALUES(value)
+{{php_bin}} {{magento_root}}/bin/magento cache:clean config"""
+fix_label = "Extend the list"
+severity = "high"
+title = "File-type product options rely on a blacklist"
+remediation = "When a product option does not have the “File Extensions” field filled in, Magento falls back to the catalog/custom_options/forbidden_extensions blacklist, whose default is “php,exe” — two entries. The extensions .php7, .php8, .pht, .phar, .phtml get through, and they are exactly the ones used in attacks. Fill in the whitelist on EVERY file-type option; if you do not use the feature, block writing to pub/media/custom_options. The «Extend the list» button sets a complete denylist (every php, phtml, pht, phar variant, scripts, html, svg) and cleans the config cache — still a denylist, but without the obvious holes."
+
+[[rule]]
+when = "regex"
+pattern = "CLIENT_SUPPLIED_NAME"
+header = "Type | Module | File"
+severity = "medium"
+title = "Uploader that keeps the name sent by the client"
+remediation = "setAllowRenameFiles(false) lets the client choose the name of the file on disk, and therefore the extension too. A server-generated name (a hash plus the extension inferred from the real content) eliminates the whole attack class on its own: shell.php8 becomes a7f3e9.gif."
+
+[[rule]]
+when = "regex"
+pattern = "UPLOADER_ADMIN_NO_ALLOWLIST|UPLOADER_NO_ALLOWLIST"
+header = "Type | Module | File"
+severity = "low"
+title = "Uploaders without a whitelist, reachable only from the admin"
+remediation = "Lower risk, because they require an administrator account. They stay relevant if an admin account is compromised — a fake account with full rights can go unnoticed for days."
+max_evidence = 30
+
+[[rule]]
+when = "regex"
+pattern = "summary:"
+severity = "info"
+title = "Inventory of the uploaders in the installation"
+remediation = "The report counts how many uploaders use an extension whitelist. A well-written third-party module does (Amasty_Rma: jpg,jpeg,gif,png,pdf plus a server-generated name); Magento core, for product options, does not."

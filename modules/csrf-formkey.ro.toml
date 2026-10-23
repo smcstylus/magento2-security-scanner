@@ -1,0 +1,45 @@
+# SMCstylus M2 Scaner – scan module csrf-formkey.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Controllere care renunta la verificarea CSRF"
+description = "Gaseste controllerele care dezactiveaza explicit protectia anti-CSRF (validateForCsrf intoarce true), separat pe frontend si admin"
+help = """
+Modulul cauta controllerele care renunta explicit la protectia anti-CSRF: cele care implementeaza CsrfAwareActionInterface si intorc «return true» din validateForCsrf, adica accepta orice cerere POST indiferent de unde vine. Le imparte pe frontend si admin.
+Conteaza pentru ca, fara verificarea cheii de formular, orice site strain poate declansa actiunea in numele unui vizitator care are sesiune deschisa pe magazin (atac CSRF). Pentru endpointurile chemate de sisteme externe (webhook-uri de plata) dezactivarea e necesara — nu exista formular — dar atunci validarea expeditorului trebuie facuta altfel.
+Cum citesti rezultatul: CSRF_OPRIT_NEASTEPTAT (medium) = controller fara protectie care NU pare punct de integrare, de verificat in cod; csrf_oprit_webhook (info) = endpoint de integrare unde dezactivarea e asteptata; CSRF_OPRIT_ADMIN (low) = controller de admin, risc mai mic pentru ca presupune o sesiune de administrator; rezumat (info) = cate controllere au renuntat la verificare fata de suprafata totala de controllere POST din frontend.
+"""
+
+[[rule]]
+pattern = "CSRF_OFF_UNEXPECTED"
+title = "Controllere cu protecția anti-CSRF dezactivată, fără motiv aparent"
+remediation = "Acestea acceptă cereri POST indiferent de unde vin, fără cheie de formular, și nu au numele unui endpoint chemat de un sistem extern. Înseamnă că un site străin poate declanșa acțiunea în numele unui vizitator care are sesiune deschisă pe magazin. Verifică în cod ce face fiecare: dacă nu e un punct de integrare, protecția ar trebui reactivată. Dacă este, confirmă că validează altfel expeditorul — semnătură, secret partajat sau listă de IP-uri."
+
+[[rule]]
+pattern = "csrf_off_webhook"
+title = "Endpointuri de integrare cu CSRF dezactivat (așteptat)"
+remediation = "Notificările de la procesatorii de plăți și apelurile de integrare nu pot purta cheie de formular, pentru că nu vin dintr-un formular. Dezactivarea e corectă aici. Verificarea care contează în locul ei este validarea expeditorului în codul fiecăruia — semnătură sau secret."
+
+[[rule]]
+pattern = "CSRF_OFF_ADMIN"
+title = "Controllere de admin cu protecția anti-CSRF dezactivată"
+remediation = "Risc mai mic, pentru că presupun o sesiune de administrator. Contează dacă un administrator vizitează o pagină ostilă în timp ce e autentificat — atunci acțiunea se execută cu drepturile lui."
+
+[[rule]]
+pattern = "summary:"
+title = "Starea verificării anti-CSRF în instalare"
+remediation = "Raportul compară numărul de controllere care au renunțat la verificare cu suprafața totală de controllere POST din frontend."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"NOTE: no controller implements CsrfAwareActionInterface" = "NOTE: niciun controller nu implementeaza CsrfAwareActionInterface"
+"CSRF_OFF_ADMIN:" = "CSRF_OPRIT_ADMIN:"
+"csrf_off_webhook:" = "csrf_oprit_webhook:"
+"CSRF_OFF_UNEXPECTED:" = "CSRF_OPRIT_NEASTEPTAT:"
+"summary: " = "rezumat: "
+" controllers with CsrfAwareActionInterface, " = " controllere cu CsrfAwareActionInterface, "
+" with the check disabled, " = " cu verificarea oprita, "
+" POST controllers in the frontend" = " controllere POST in frontend"

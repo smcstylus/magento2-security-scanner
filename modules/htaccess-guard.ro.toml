@@ -1,0 +1,30 @@
+# SMCstylus M2 Scaner – scan module htaccess-guard.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Protecțiile .htaccess"
+description = "Verifica regulile de aparare din .htaccess: blocarea upload-ului neautentificat si interzicerea executiei PHP in pub/media"
+help = """
+Verifică fișierele .htaccess de bază ale instalării (rădăcina, pub/ și pub/media/) pentru trei apărări care contează în practică: blocarea executării PHP în pub/media, blocarea endpointului de upload neautentificat customer/address_file/upload, și folosirea %{THE_REQUEST} în loc de %{REQUEST_URI} (care pe vhost-urile cPanel poate să nu se evalueze deloc).
+Contează pentru că pub/media e scris de utilizatori: dacă un atacator urcă un fișier .php acolo și serverul îl execută, obține un shell pe {{site_name}}.
+Cum se citește: MISSING_FILE sau MISSING_PHP_GUARD (high) înseamnă că executarea PHP nu e blocată — cel mai grav; MISSING_UPLOAD_BLOCK (high) înseamnă că ruta de upload nu e filtrată; NOTE_NO_THE_REQUEST (info) e doar un avertisment că regulile existente pot folosi o variabilă care nu se evaluează pe cPanel.
+Orice constatare high se confirmă REAL cu un fișier de probă .php și .php8 cerut prin web (ambele trebuie să dea 403), nu doar prin citirea fișierului.
+"""
+
+[[rule]]
+pattern = "MISSING_PHP_GUARD|MISSING_FILE"
+title = "Execuția PHP nu e blocată (sau .htaccess lipsește complet)"
+remediation = "Adaugă în fișierul .htaccess semnalat blocul exact: <FilesMatch \"\\.(php[0-9]*|pht[0-9]*|phtml[0-9]*|phps|phar|inc)$\"> Require all denied </FilesMatch>. Filtrul istoric ph(p[3457]?|t|tml) RATEAZĂ extensiile .php6/.php8 — extensii folosite frecvent pentru webshell-uri. Verifică apoi REAL, cu un fișier de probă: pune un .php și un .php8 în director și cere-le prin web — ambele trebuie să dea 403; șterge proba imediat."
+
+[[rule]]
+pattern = "MISSING_UPLOAD_BLOCK"
+title = "Endpointul customer/address_file/upload nu e blocat în .htaccess"
+remediation = "Adaugă regula: RewriteCond %{THE_REQUEST} \\s/+(pub/)?customer/address_file/upload [NC] urmată de RewriteRule .* - [F,L]. AVERTISMENT: pe vhost-urile cPanel, %{REQUEST_URI} din .htaccess poate să NU se evalueze deloc — folosește %{THE_REQUEST} (capcană frecventă)."
+
+[[rule]]
+pattern = "NOTE_NO_THE_REQUEST"
+title = "Fișier .htaccess fără nicio regulă pe %{THE_REQUEST}"
+remediation = "Verifică dacă regulile de blocare existente se bazează pe %{REQUEST_URI} — pe vhost-urile cPanel aceasta poate să nu se evalueze; mută-le pe %{THE_REQUEST}."

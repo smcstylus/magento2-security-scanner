@@ -1,0 +1,23 @@
+# SMCstylus M2 Scaner – catalog.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+# AI provider catalog: completes or corrects the list built into the
+# app, without waiting for a new release.
+#
+# An `id` that already exists REPLACES the built-in one (useful when a
+# service changes its endpoint); a new `id` is added to the list.
+# Read when the app starts.
+#
+# auth: "api_key" (default) | "cli" (local login, no key) | "none"
+#
+# Example: an internal OpenAI-compatible gateway:
+#
+# [[provider]]
+# id = "gateway-intern"
+# name = "Gateway intern"
+# default_endpoint = "https://ai.example.com/v1"
+# auth = "api_key"

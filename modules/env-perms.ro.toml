@@ -1,0 +1,24 @@
+# SMCstylus M2 Scaner – scan module env-perms.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Permisiuni env.php și app/etc"
+description = "Verifică permisiunile fișierelor de configurare sensibile din app/etc (env.php conține parola DB și cheia de criptare)."
+help = """
+Verifică permisiunile fișierelor de configurare din app/etc, în special env.php și config.php. env.php ține în clar parola bazei de date și cheia de criptare a magazinului, deci cine îl poate citi poate deschide baza de date și decripta datele.
+Riscul contează mai ales pe shared hosting: orice alt cont de pe aceeași mașină poate citi un fișier marcat „world-readable\", așa că o permisiune greșită echivalează cu scurgerea parolei DB.
+Modulul emite WORLD_READABLE pentru env.php/config.php al căror ultim bit de permisiune e nenul (citibil de „others\") și ALERT_OREAD pentru orice alt fișier din app/etc cu bitul de citire pentru „others\". Orice marker ridică un finding de severitate high; remedierea e chmod 600. Fără niciun marker, permisiunile sunt strânse și totul e în regulă.
+"""
+
+[[rule]]
+pattern = "WORLD_READABLE|ALERT_OTHERS_READ"
+title = "Fișiere de configurare citibile de alți useri"
+remediation = "chmod 600 pe app/etc/env.php imediat — fișierul conține parola bazei de date și cheia de criptare Magento. Pe shared hosting, orice alt user de pe server le poate citi dacă fișierul e world-readable. Un caz frecvent este env.php cu permisiunea 644, citibil de orice user de pe server. Aplică același tratament oricărui fișier marcat ALERT_OREAD din app/etc. Fiecare rând are butonul «Repară», care aplică permisiunea recomandată: 600 pentru env.php și config.php (secrete), iar pentru restul aceeași permisiune fără drepturile pentru „others” (ex. 644 devine 640). PHP rulează ca proprietarul fișierelor, deci site-ul le citește în continuare."
+header = "Tip | Permisiune | Proprietar | Fișier | Recomandat"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"ALERT_OTHERS_READ" = "ALERT_OREAD"

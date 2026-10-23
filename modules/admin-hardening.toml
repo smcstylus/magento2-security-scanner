@@ -1,0 +1,295 @@
+# SMCstylus M2 Scaner – scan module admin-hardening.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "admin-hardening"
+version = "2.1.0"
+icon = "shield"
+name = "Admin panel hardening"
+description = "Checks the admin URL, two-factor authentication (2FA) on every account and the security settings of the administrator accounts"
+category = "web"
+kind = "surface"
+timeout_secs = 120
+help = """
+Checks four things that decide how hard the admin panel of {{site_name}} is to break into:
+1. The admin URL (backend/frontName in app/etc/env.php) — «admin» or «backend» are the first ones every password scanner tries.
+2. Whether the Magento_TwoFactorAuth module is enabled in app/etc/config.php.
+3. Which administrator accounts have no activated 2FA provider (the tfa_user_config table). The 2FA configuration is encrypted; the module decrypts it locally with the key from env.php only to read the «active» flag, without displaying any secret. An account without activated 2FA is dangerous even with the module enabled: the first person to log in with its password enrolls their own authenticator.
+4. The settings admin/security/password_lifetime (password expiry, in days), admin/security/lockout_failures (account lock after wrong passwords) and admin/security/admin_account_sharing (the same session on several computers). The value is taken, in order, from env.php, config.php, the database (default scope) or the Magento default.
+How to read it: PREDICTABLE_ADMIN_URL (medium), TFA_DISABLED (high), ACTIVE_ADMIN_NO_2FA (high), ADMIN_INACTIVE_NO_2FA (low), WEAK_SETTING (medium); VERIFICARE_OK (info) = checks that passed; NEVERIFICAT (info) = the account's 2FA configuration could not be read.
+The module changes nothing: changing the admin URL or enabling 2FA needs bin/magento and recompilation; the exact commands are in the remediation.
+"""
+
+[script]
+shell = '''
+cd {{magento_root}} || exit 1
+eval "$({{php_bin}} -r '$e = include "app/etc/env.php"; $d = $e["db"]["connection"]["default"]; printf("export MYSQL_PWD=%s; H=%s; U=%s; D=%s; P=%s\n", escapeshellarg($d["password"]), escapeshellarg($d["host"]), escapeshellarg($d["username"]), escapeshellarg($d["dbname"]), escapeshellarg($e["db"]["table_prefix"] ?? ""));')"
+# Data for PHP, one tab-separated line each: CFG path value / USR id active config name
+# (mysql -B escapes the tabs and newlines in values, so the columns stay in place).
+TFA=$(mysql -h"$H" -u"$U" "$D" -N -B -e "SHOW TABLES LIKE '${P}tfa_user_config'")
+if [ -n "$TFA" ]; then
+  USERS="SELECT 'USR', u.user_id, u.is_active, IFNULL(t.encoded_config, ''), u.username FROM ${P}admin_user u LEFT JOIN ${P}tfa_user_config t ON t.user_id = u.user_id"
+else
+  USERS="SELECT 'USR', u.user_id, u.is_active, '', u.username FROM ${P}admin_user u"
+fi
+DATA=$(mysql -h"$H" -u"$U" "$D" -N -B -e "SELECT 'CFG', path, IFNULL(value, '') FROM ${P}core_config_data WHERE scope = 'default' AND path IN ('admin/security/password_lifetime', 'admin/security/lockout_failures', 'admin/security/admin_account_sharing'); $USERS ORDER BY 2") || exit 1
+PHPCODE=$(cat <<'PHP'
+$e = include "app/etc/env.php"; $c = include "app/etc/config.php";
+$tfaTable = getenv("TFA") !== "";
+$out = function ($m, $id, $what, $val, $rec) {
+    $clean = function ($s) { return trim(str_replace(["|", "\r", "\n"], ["/", " ", " "], (string)$s)); };
+    echo $m, " | ", $clean($id), " | ", $clean($what), " | ", $clean($val), " | ", $clean($rec), "\n";
+};
+// 1. The admin URL
+$front = (string)($e["backend"]["frontName"] ?? "");
+if ($front === "" || in_array(strtolower($front), ["admin", "backend"], true)) {
+    $out("PREDICTABLE_ADMIN_URL", "-", "Admin URL (backend/frontName)", $front === "" ? "missing" : $front, "hard-to-guess name");
+} else {
+    $out("ADMIN_URL", "-", "Admin URL (backend/frontName)", "/" . $front . " (custom)", "hard-to-guess name");
+}
+// 2. The 2FA module
+$mod = $c["modules"]["Magento_TwoFactorAuth"] ?? null;
+$out($mod === 1 ? "MODULE_2FA" : "TFA_DISABLED", "-", "Magento_TwoFactorAuth (config.php)", $mod === null ? "missing" : ($mod === 1 ? "enabled" : "disabled"), "enabled");
+// 3 + 4. Settings and accounts
+$cfg = []; $users = [];
+foreach (preg_split("/\n/", trim(stream_get_contents(STDIN))) as $line) {
+    $f = explode("\t", $line, 5);
+    if ($f[0] === "CFG" && count($f) >= 3) $cfg[$f[1]] = $f[2];
+    if ($f[0] === "USR" && count($f) === 5) $users[] = $f;
+}
+$keys = preg_split('/\s+/s', trim((string)($e["crypt"]["key"] ?? "")));
+$decode = function ($v) use ($keys) {
+    if ($v === "") return [];
+    if ($v[0] === "{") return json_decode($v, true);
+    $p = explode(":", $v, 3);
+    if (count($p) !== 3 || $p[1] !== "3" || !isset($keys[(int)$p[0]]) || !function_exists("sodium_crypto_aead_chacha20poly1305_ietf_decrypt")) return null;
+    $k = $keys[(int)$p[0]];
+    if (strpos($k, "base64") === 0) $k = base64_decode(substr($k, 6));
+    $d = base64_decode($p[2]); $n = SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_NPUBBYTES;
+    try { $t = sodium_crypto_aead_chacha20poly1305_ietf_decrypt(substr($d, $n), substr($d, 0, $n), substr($d, 0, $n), $k); }
+    catch (\Throwable $x) { return null; }
+    return $t === false ? null : json_decode(trim($t), true);
+};
+foreach ($users as $u) {
+    $name = stripcslashes($u[4]);
+    $what = $name;
+    $state = $u[2] === "1" ? "" : " (inactive)";
+    $conf = $decode($u[3]);
+    if (!is_array($conf)) { $out("ACCOUNT_UNVERIFIED", $u[1], $what, "2FA: " . ($tfaTable ? "unreadable configuration" : "table tfa_user_config missing") . $state, "2FA provider activated"); continue; }
+    $act = [];
+    foreach ($conf as $prov => $pc) if (is_array($pc) && !empty($pc["active"])) $act[] = $prov;
+    if ($act) $out("ACCOUNT_2FA_OK", $u[1], $what, "2FA activated: " . implode(" ", $act) . $state, "2FA provider activated");
+    else $out($u[2] === "1" ? "ACTIVE_ADMIN_NO_2FA" : "ADMIN_INACTIVE_NO_2FA", $u[1], $what, "2FA " . ($tfaTable ? "not configured" : "table tfa_user_config missing") . $state, "2FA provider activated");
+}
+$setting = function ($path, $def) use ($e, $c, $cfg) {
+    $parts = explode("/", $path);
+    foreach (["env.php" => $e, "config.php" => $c] as $src => $arr) {
+        $v = $arr["system"]["default"] ?? null;
+        foreach ($parts as $p) $v = is_array($v) ? ($v[$p] ?? null) : null;
+        if ($v !== null && !is_array($v)) return [(string)$v, $src];
+    }
+    if (array_key_exists($path, $cfg)) return [$cfg[$path], "database"];
+    return [$def, "default"];
+};
+[$v, $s] = $setting("admin/security/password_lifetime", "90");
+$out((int)$v >= 1 && (int)$v <= 90 ? "SETTING_OK" : "WEAK_SETTING", "-", "admin/security/password_lifetime", ($v === "" ? "empty" : $v) . " days ($s)", "90");
+[$v, $s] = $setting("admin/security/lockout_failures", "6");
+$out((int)$v >= 1 && (int)$v <= 10 ? "SETTING_OK" : "WEAK_SETTING", "-", "admin/security/lockout_failures", ($v === "" ? "empty" : $v) . " ($s)", "6");
+[$v, $s] = $setting("admin/security/admin_account_sharing", "0");
+$out($v === "0" || $v === "" ? "SETTING_OK" : "WEAK_SETTING", "-", "admin/security/admin_account_sharing", ($v === "" ? "empty" : $v) . " ($s)", "0");
+PHP
+)
+printf '%s\n' "$DATA" | TFA="$TFA" {{php_bin}} -r "$PHPCODE"
+'''
+
+[[rule]]
+when = "regex"
+pattern = "TFA_DISABLED"
+severity = "high"
+title = "Two-factor authentication (2FA) is off"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "Without 2FA, a stolen or guessed administrator password means full access to the store. Enable the module from the Magento directory: bin/magento module:enable Magento_TwoFactorAuth Magento_AdminAdobeImsTwoFactorAuth, then bin/magento setup:upgrade, bin/magento setup:di:compile, bin/magento setup:static-content:deploy (in production mode) and bin/magento cache:flush. Choose the allowed providers with bin/magento config:set twofactorauth/general/force_providers google. Do it in a maintenance window (bin/magento maintenance:enable / maintenance:disable). The «Enable 2FA» / «Disable 2FA» buttons run, in order: maintenance, module:enable/disable, setup:upgrade, setup:di:compile, setup:static-content:deploy, maintenance off — the store is offline for a few minutes; if a step fails, maintenance stays on (bin/magento maintenance:disable turns it off)."
+
+[[rule.action]]
+label = "Enable 2FA (a few minutes of maintenance)"
+fix = """cd {{magento_root}} && {{php_bin}} bin/magento maintenance:enable
+cd {{magento_root}} && {{php_bin}} bin/magento module:enable Magento_TwoFactorAuth
+cd {{magento_root}} && {{php_bin}} bin/magento setup:upgrade
+cd {{magento_root}} && {{php_bin}} bin/magento setup:di:compile
+cd {{magento_root}} && {{php_bin}} bin/magento setup:static-content:deploy -f
+cd {{magento_root}} && {{php_bin}} bin/magento maintenance:disable"""
+
+[[rule.action]]
+label = "Disable 2FA (a few minutes of maintenance)"
+fix = """cd {{magento_root}} && {{php_bin}} bin/magento maintenance:enable
+cd {{magento_root}} && {{php_bin}} bin/magento module:disable Magento_TwoFactorAuth
+cd {{magento_root}} && {{php_bin}} bin/magento setup:upgrade
+cd {{magento_root}} && {{php_bin}} bin/magento setup:di:compile
+cd {{magento_root}} && {{php_bin}} bin/magento setup:static-content:deploy -f
+cd {{magento_root}} && {{php_bin}} bin/magento maintenance:disable"""
+
+[[rule]]
+when = "regex"
+pattern = "ACTIVE_ADMIN_NO_2FA"
+severity = "high"
+title = "Active administrator accounts without activated 2FA"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "On the next login Magento asks for 2FA to be configured, but anyone who has the account's password can enroll their own authenticator. Ask the account holder to log in now and configure 2FA; if you do not recognise the account or it is no longer used, disable it in System > Permissions > All Users. To reset an account's 2FA: bin/magento security:tfa:reset <user> <provider> (e.g. google). The «Deactivate» button on a row disables the account until you configure its 2FA (it can be reactivated from the admin). On every row, the «Actions» menu: Deactivate, Activate, Reset 2FA, Delete account (rows are saved first; «Restore» undoes it)."
+
+[[rule.action]]
+label = "Deactivate"
+fix = """SQL: UPDATE {{prefix}}admin_user SET is_active = 0 WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Activate"
+fix = """SQL: UPDATE {{prefix}}admin_user SET is_active = 1 WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Reset 2FA"
+fix = """SQL: DELETE FROM {{prefix}}tfa_user_config WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Delete account"
+fix = """SQL: DELETE FROM {{prefix}}authorization_role WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}'
+SQL: DELETE FROM {{prefix}}admin_user WHERE user_id = '{cell:1}'"""
+
+[[rule]]
+when = "regex"
+pattern = "ADMIN_INACTIVE_NO_2FA"
+severity = "low"
+title = "Inactive administrator accounts without activated 2FA"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "The account is disabled, so it cannot log in right now. If it is re-enabled, anyone who has its password can enroll their own authenticator. If the account is no longer needed, delete it in System > Permissions > All Users. The «Delete account» button on a row deletes it (only if inactive); the row is backed up first, so the deletion can be undone with «Restore». On every row, the «Actions» menu: Deactivate, Activate, Reset 2FA, Delete account (rows are saved first; «Restore» undoes it)."
+
+[[rule.action]]
+label = "Deactivate"
+fix = """SQL: UPDATE {{prefix}}admin_user SET is_active = 0 WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Activate"
+fix = """SQL: UPDATE {{prefix}}admin_user SET is_active = 1 WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Reset 2FA"
+fix = """SQL: DELETE FROM {{prefix}}tfa_user_config WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Delete account"
+fix = """SQL: DELETE FROM {{prefix}}authorization_role WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}'
+SQL: DELETE FROM {{prefix}}admin_user WHERE user_id = '{cell:1}'"""
+
+[[rule]]
+when = "regex"
+pattern = "PREDICTABLE_ADMIN_URL"
+severity = "medium"
+title = "The admin panel URL is the default one"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "Password scanners try /admin and /backend first. Change the URL from the Magento directory: bin/magento setup:config:set --backend-frontname=\"<hard_to_guess_name>\" (letters, digits and _ only), then bin/magento cache:flush. The command writes to app/etc/env.php; tell the new URL to the people who use the panel. It does not replace 2FA, it only reduces the noise. The «Change the URL» button picks a random name (admin_ + 12 characters), writes it to env.php and flushes the cache; the new URL appears in the result and in the site card — note it down before closing the window. «Change the URL» asks for the new name (letters, digits, _ . -) or, left empty, picks a random one; the new URL appears in the result and in the site card."
+
+[[rule.action]]
+label = "Change the URL"
+input = "New name (empty = random)"
+fix = """cd {{magento_root}} && N='{input}'; [ -z "$N" ] && N=admin_$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \\n'); {{php_bin}} bin/magento setup:config:set --backend-frontname="$N" -n && {{php_bin}} bin/magento cache:flush && echo "URL admin nou: /$N/""""
+
+[[rule]]
+when = "regex"
+pattern = "WEAK_SETTING"
+severity = "medium"
+title = "Weak security settings for administrator accounts"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "Set the recommended values from the Magento directory: bin/magento config:set admin/security/lockout_failures 6 (lock the account after 6 wrong passwords; 0 or empty turns it off), bin/magento config:set admin/security/password_lifetime 90 (password expiry in days; empty turns it off) and bin/magento config:set admin/security/admin_account_sharing 0 (a single session per account), then bin/magento cache:flush. If the value comes from env.php or config.php, change it there — it takes precedence over the database. The «Apply recommended» button runs bin/magento config:set with the value from the Recommended column; if the setting is pinned in env.php or config.php, the command refuses and it has to be changed there. «Apply recommended» writes the value from the Recommended column; «Set another value» asks for the value (digits). Both run bin/magento config:set (it refuses if the setting is pinned in env.php/config.php)."
+
+[[rule.action]]
+label = "Apply recommended"
+fix = """{{php_bin}} {{magento_root}}/bin/magento config:set {cell:2} {cell:4}"""
+
+[[rule.action]]
+label = "Set another value"
+input = "New value"
+input_kind = "number"
+fix = """{{php_bin}} {{magento_root}}/bin/magento config:set {cell:2} {input}"""
+
+[[rule]]
+when = "regex"
+pattern = "ADMIN_URL |"
+severity = "info"
+title = "The admin URL"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "The admin URL is custom. «Change the URL» asks for the new name (letters, digits, _ . -) or, left empty, picks a random one; the new URL appears in the result and in the site card."
+
+[[rule.action]]
+label = "Change the URL"
+input = "New name (empty = random)"
+fix = """cd {{magento_root}} && N='{input}'; [ -z "$N" ] && N=admin_$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \\n'); {{php_bin}} bin/magento setup:config:set --backend-frontname="$N" -n && {{php_bin}} bin/magento cache:flush && echo "URL admin nou: /$N/""""
+
+[[rule]]
+when = "regex"
+pattern = "MODULE_2FA |"
+severity = "info"
+title = "The 2FA module"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "The two-factor authentication module is enabled. The «Enable 2FA» / «Disable 2FA» buttons run, in order: maintenance, module:enable/disable, setup:upgrade, setup:di:compile, setup:static-content:deploy, maintenance off — the store is offline for a few minutes; if a step fails, maintenance stays on (bin/magento maintenance:disable turns it off)."
+
+[[rule.action]]
+label = "Enable 2FA (a few minutes of maintenance)"
+fix = """cd {{magento_root}} && {{php_bin}} bin/magento maintenance:enable
+cd {{magento_root}} && {{php_bin}} bin/magento module:enable Magento_TwoFactorAuth
+cd {{magento_root}} && {{php_bin}} bin/magento setup:upgrade
+cd {{magento_root}} && {{php_bin}} bin/magento setup:di:compile
+cd {{magento_root}} && {{php_bin}} bin/magento setup:static-content:deploy -f
+cd {{magento_root}} && {{php_bin}} bin/magento maintenance:disable"""
+
+[[rule.action]]
+label = "Disable 2FA (a few minutes of maintenance)"
+fix = """cd {{magento_root}} && {{php_bin}} bin/magento maintenance:enable
+cd {{magento_root}} && {{php_bin}} bin/magento module:disable Magento_TwoFactorAuth
+cd {{magento_root}} && {{php_bin}} bin/magento setup:upgrade
+cd {{magento_root}} && {{php_bin}} bin/magento setup:di:compile
+cd {{magento_root}} && {{php_bin}} bin/magento setup:static-content:deploy -f
+cd {{magento_root}} && {{php_bin}} bin/magento maintenance:disable"""
+
+[[rule]]
+when = "regex"
+pattern = "ACCOUNT_2FA_OK|ACCOUNT_UNVERIFIED"
+severity = "info"
+title = "Administrator accounts and 2FA"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "ACCOUNT_2FA_OK = the account has an activated 2FA provider. ACCOUNT_UNVERIFIED = the account's 2FA configuration could not be read. On every row, the «Actions» menu: Deactivate, Activate, Reset 2FA, Delete account (rows are saved first; «Restore» undoes it)."
+
+[[rule.action]]
+label = "Deactivate"
+fix = """SQL: UPDATE {{prefix}}admin_user SET is_active = 0 WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Activate"
+fix = """SQL: UPDATE {{prefix}}admin_user SET is_active = 1 WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Reset 2FA"
+fix = """SQL: DELETE FROM {{prefix}}tfa_user_config WHERE user_id = '{cell:1}'"""
+
+[[rule.action]]
+label = "Delete account"
+fix = """SQL: DELETE FROM {{prefix}}authorization_role WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}'
+SQL: DELETE FROM {{prefix}}admin_user WHERE user_id = '{cell:1}'"""
+
+[[rule]]
+when = "regex"
+pattern = "SETTING_OK"
+severity = "info"
+title = "Security settings in order"
+header = "Type | ID | Check | Value | Recommended"
+remediation = "The values are within the recommended range. «Apply recommended» writes the value from the Recommended column; «Set another value» asks for the value (digits). Both run bin/magento config:set (it refuses if the setting is pinned in env.php/config.php)."
+
+[[rule.action]]
+label = "Apply recommended"
+fix = """{{php_bin}} {{magento_root}}/bin/magento config:set {cell:2} {cell:4}"""
+
+[[rule.action]]
+label = "Set another value"
+input = "New value"
+input_kind = "number"
+fix = """{{php_bin}} {{magento_root}}/bin/magento config:set {cell:2} {input}"""

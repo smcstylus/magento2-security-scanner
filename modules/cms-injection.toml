@@ -1,0 +1,55 @@
+# SMCstylus M2 Scaner – scan module cms-injection.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "cms-injection"
+version = "1.1.0"
+icon = "code"
+name = "Code injected into CMS"
+description = "Searches the CMS blocks and pages for typical skimmer constructs: atob/eval/fromCharCode/base64 and scripts with an external src"
+category = "database"
+kind = "traces"
+help = """
+Searches the content of CMS blocks (cms_block) and pages (cms_page) for the typical skimmer constructs: atob(, eval(, fromCharCode, base64, external scripts (src inside the <script> tag, with or without spaces, http/https or //) and dynamic loaders — .src = 'https…', setAttribute('src'…), createElement('script') — the classic Magecart pattern. An inline <script> next to a YouTube iframe is NOT flagged. It matters because JavaScript code injected into CMS content runs in every visitor's browser — that is how Magecart-style skimmers steal card data at checkout. The search is purely passive: these are signatures looked up with LIKE in the text, nothing is executed, only detected. The critical marker IOC_CMS shows the block or page that matched a signature (IOC_CMS: block/page identifier) — open it and read the content before touching it. Beware of false positives: legitimate widgets (e.g. the TrustedShops loader) use the same constructs and are benign; the sign of a real injection is a source on a domain you do not recognize or content hidden through atob/fromCharCode.
+"""
+
+# External script = src in the <script> tag (with spaces, <script/src, //, \/\/) OR
+# a dynamic loader (.src = 'https…', setAttribute('src'…, createElement('script')
+# — the classic Magecart pattern). An inline script next to an external iframe/img is NOT
+# flagged any more: the old rule (LIKE «<script» AND «src=…http» anywhere) gave
+# dozens of false positives on YouTube video blocks.
+# Security note: the atob(/eval(/fromCharCode strings below are IOC signatures
+# searched with LIKE in the CMS content — nothing is executed, only detected.
+sql = """
+SELECT CONCAT('IOC_CMS: ', 'block', ' ', identifier)
+FROM {{prefix}}cms_block
+WHERE content LIKE '%atob(%'
+   OR content LIKE '%eval(%'
+   OR content LIKE '%fromCharCode%'
+   OR content LIKE '%base64,%'
+   OR content REGEXP '<script[^>]*[[:space:]/]src[[:space:]]*=[[:space:]]*["''`]?[[:space:]]*(https?:)?[\\\\/]{2}'
+   OR content REGEXP '[.]src[[:space:]]*=[[:space:]]*["''`]?[[:space:]]*(https?:)?[\\\\/]{2}'
+   OR content REGEXP 'setAttribute[[:space:]]*[(][[:space:]]*["''`]src'
+   OR content REGEXP 'createElement[[:space:]]*[(][[:space:]]*["''`]script'
+UNION ALL
+SELECT CONCAT('IOC_CMS: ', 'page', ' ', identifier)
+FROM {{prefix}}cms_page
+WHERE content LIKE '%atob(%'
+   OR content LIKE '%eval(%'
+   OR content LIKE '%fromCharCode%'
+   OR content LIKE '%base64,%'
+   OR content REGEXP '<script[^>]*[[:space:]/]src[[:space:]]*=[[:space:]]*["''`]?[[:space:]]*(https?:)?[\\\\/]{2}'
+   OR content REGEXP '[.]src[[:space:]]*=[[:space:]]*["''`]?[[:space:]]*(https?:)?[\\\\/]{2}'
+   OR content REGEXP 'setAttribute[[:space:]]*[(][[:space:]]*["''`]src'
+   OR content REGEXP 'createElement[[:space:]]*[(][[:space:]]*["''`]script'
+"""
+
+[[rule]]
+when = "regex"
+pattern = "IOC_CMS"
+severity = "critical"
+title = "Possible skimmer/injection in CMS content"
+remediation = "Manually inspect the content of the flagged block/page (SELECT content FROM cms_block/cms_page WHERE identifier=...). BEWARE of false positives: legitimate widgets can use the same constructs — for example the TrustedShops loader uses appendChild of a script but is benign. If it is a real injection, save a copy for analysis, then clean the content and search the access logs for who modified it."

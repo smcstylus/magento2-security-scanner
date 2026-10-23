@@ -1,0 +1,33 @@
+# SMCstylus M2 Scaner – scan module cron-audit.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Crontab utilizator"
+description = "Auditează crontab-ul userului: intrări non-Magento, intrări suspecte (/tmp, wget, curl, base64) și lipsa MAILTO."
+help = """
+Auditează crontab-ul userului și clasifică fiecare intrare. Cronul e locul preferat de persistență: un atacator lasă aici un script care reinstalează infecția după fiecare curățare, așa că un singur rând neobservat anulează tot ce ai șters.
+SUSPECT_CRON (critical) marchează intrările care ating /tmp sau /var/tmp ori rulează wget/curl/base64 — tipare de descărcare și execuție de payload; nimic legitim nu rulează așa. NONMAGENTO (medium) marchează intrările care nu sunt nici comanda Magento (bin/magento), nici o atribuire de variabilă, ca să le atribui unui autor. NO_MAILTO (low) semnalează lipsa unei adrese unde să ajungă erorile cron.
+Dacă nu există crontab, modulul scrie „ok: crontab gol\" și nu ridică niciun finding. Orice intrare pe care nimeni nu și-o asumă se tratează ca persistență potențială și se scoate.
+"""
+
+[[rule]]
+pattern = "SUSPECT_CRON"
+title = "Intrări cron suspecte (/tmp, wget, curl, base64)"
+remediation = "Nimic legitim nu rulează din /tmp sau /var/tmp în cron. Un tipar frecvent: un script ascuns într-un director cu nume de sistem din /var/tmp (de forma /var/tmp/.cache-ceva/sync.sh) persistă prin cron și reinstalează infecția la fiecare rulare. Verifică și intrările comentate — pot fi urme pe care cineva le-a văzut și nu le-a raportat. Copiază scriptul țintă ca probă, apoi scoate intrarea din crontab și șterge scriptul."
+
+[[rule]]
+pattern = "NONMAGENTO"
+title = "Intrări cron care nu sunt Magento"
+remediation = "Identifică autorul fiecărei intrări non-Magento. Orice intrare pe care nimeni nu și-o asumă se tratează ca persistență potențială și se scoate."
+
+[[rule]]
+pattern = "NO_MAILTO"
+title = "Crontab fără MAILTO"
+remediation = "Setează MAILTO=adresă reală în capul crontab-ului, ca erorile cron să ajungă la cineva. Cronul Magento poate fi mort luni de zile fără ca nimeni să observe — cu MAILTO setat, prima eroare ajunge în inbox."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"ok: empty crontab" = "ok: crontab gol"

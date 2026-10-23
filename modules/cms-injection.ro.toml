@@ -1,0 +1,17 @@
+# SMCstylus M2 Scaner – scan module cms-injection.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Cod injectat în CMS"
+description = "Cauta in blocurile si paginile CMS constructii tipice de skimmer: atob/eval/fromCharCode/base64 si scripturi cu src extern"
+help = """
+Caută în conținutul blocurilor (cms_block) și paginilor (cms_page) CMS construcțiile tipice de skimmer: atob(, eval(, fromCharCode, base64, scripturile externe (src în tagul <script>, cu sau fără spații, http/https sau //) și loaderele dinamice — .src = 'https…', setAttribute('src'…), createElement('script') — tiparul clasic Magecart. Un <script> inline lângă un iframe YouTube NU e semnalat. Contează pentru că un cod JavaScript injectat în conținutul CMS rulează în browserul fiecărui vizitator — așa fură skimmerele de tip Magecart datele de card la checkout. Căutarea e pur pasivă: sunt semnături căutate cu LIKE în text, nimic nu se execută, doar se detectează. Marcajul critical IOC_CMS arată blocul sau pagina care a nimerit o semnătură (IOC_CMS: block/page identifier) — deschide-l și citește conținutul înainte de a-l atinge. Atenție la fals-pozitive: widgeturi legitime (de ex. loaderul TrustedShops) folosesc aceleași construcții și sunt benigne; semnul de injecție reală e o sursă pe un domeniu pe care nu-l recunoști sau conținut ascuns prin atob/fromCharCode.
+"""
+
+[[rule]]
+pattern = "IOC_CMS"
+title = "Posibil skimmer/injecție în conținut CMS"
+remediation = "Inspectează manual conținutul blocului/paginii semnalate (SELECT content FROM cms_block/cms_page WHERE identifier=...). ATENȚIE la fals-pozitive: widgeturi legitime pot folosi aceleași construcții — de exemplu loaderul TrustedShops folosește appendChild de script dar e benign. Dacă e injecție reală, salvează o copie pentru analiză, apoi curăță conținutul și caută în access-loguri cine l-a modificat."

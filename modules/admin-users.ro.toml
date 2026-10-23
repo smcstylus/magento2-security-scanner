@@ -1,0 +1,118 @@
+# SMCstylus M2 Scaner – scan module admin-users.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Conturi de administrator"
+description = "Listeaza toate conturile admin si marcheaza conturile fara istoric de parola (inserate direct in DB) si cele create recent"
+help = """
+Listează toate conturile din admin_user și le confruntă cu istoricul de parole (admin_passwords) și cu data creării. Contează pentru că un atacator care a prins acces la baza de date își creează adesea un cont de admin printr-un INSERT direct, ocolind aplicația — iar un cont născut așa nu are niciun rând în admin_passwords. Marcajul critical SUSPECT_FARA_ISTORIC_PAROLA e exact această semnătură: cont fără istoric de parolă, de tratat ca străin până dovedești contrariul. Marcajul medium CREAT_RECENT arată conturile apărute în ultimele 30 de zile — nu sunt neapărat rele, dar fiecare trebuie asumat de cineva din echipă. Rândul info listează toate conturile în formatul user_id|username|email|stare|creat|ultima_autentificare|istoric_parolă|vechime, ca să le poți parcurge și dezactiva pe cele orfane. Marcajul low ROL_ORFAN arată rândurile de rol ale conturilor care nu mai duc la un rol existent (sau aparțin unui cont șters); se pot șterge pe rând, fără a atinge contul.
+"""
+
+[[rule]]
+pattern = "SUSPECT_NO_PASSWORD_HISTORY"
+title = "Cont admin fără istoric de parolă — posibil inserat direct în DB"
+remediation = "Aceasta e semnătura tipică a unui cont fals, adesea cu un nume care imită unul legitim: cont creat prin INSERT direct în DB, fără niciun rând în admin_passwords. Confirmă cu echipa dacă contul e cunoscut; dacă e străin: dezactivează-l imediat (UPDATE admin_user SET is_active=0 WHERE user_id=...), apoi caută în access-loguri momentul creării contului. Butonul «Dezactivează» de pe rând pune is_active = 0: contul nu se mai poate autentifica, dar rămâne în baza de date (se poate reactiva din admin). Pe fiecare rând, meniul «Acțiuni» oferă: Activează, Dezactivează, Delogează (închide sesiunile active), Resetează 2FA (contul își reconfigurează 2FA la următoarea autentificare), Schimbă rolul (ID-ul din tabelul rolurilor) și Șterge contul. Înaintea fiecărei modificări rândurile atinse se salvează, deci se poate anula cu «Restaurează»."
+header = "Tip | ID | Utilizator | E-mail | Rol | Stare | Creat | Ultima autentificare | Istoric parolă | Vechime"
+
+[[rule.action]]
+label = "Activează"
+
+[[rule.action]]
+label = "Dezactivează"
+
+[[rule.action]]
+label = "Delogează"
+
+[[rule.action]]
+label = "Resetează 2FA"
+
+[[rule.action]]
+label = "Schimbă rolul"
+input = "ID-ul rolului nou (din tabelul rolurilor)"
+
+[[rule.action]]
+label = "Șterge contul"
+
+[[rule]]
+pattern = "CREATED_RECENTLY"
+title = "Cont admin creat în ultimele 30 de zile"
+remediation = "Confirmă cu echipa cine a creat contul și de ce. Dacă nimeni nu și-l asumă, tratează-l ca pe un cont suspect: dezactivează-l și caută în access-loguri momentul creării. Butonul «Dezactivează» de pe rând pune is_active = 0: contul nu se mai poate autentifica, dar rămâne în baza de date (se poate reactiva din admin). Pe fiecare rând, meniul «Acțiuni» oferă: Activează, Dezactivează, Delogează (închide sesiunile active), Resetează 2FA (contul își reconfigurează 2FA la următoarea autentificare), Schimbă rolul (ID-ul din tabelul rolurilor) și Șterge contul. Înaintea fiecărei modificări rândurile atinse se salvează, deci se poate anula cu «Restaurează»."
+header = "Tip | ID | Utilizator | E-mail | Rol | Stare | Creat | Ultima autentificare | Istoric parolă | Vechime"
+
+[[rule.action]]
+label = "Activează"
+
+[[rule.action]]
+label = "Dezactivează"
+
+[[rule.action]]
+label = "Delogează"
+
+[[rule.action]]
+label = "Resetează 2FA"
+
+[[rule.action]]
+label = "Schimbă rolul"
+input = "ID-ul rolului nou (din tabelul rolurilor)"
+
+[[rule.action]]
+label = "Șterge contul"
+
+[[rule]]
+pattern = "ADMIN_ACCOUNT |"
+title = "Lista completă a conturilor de administrator"
+remediation = "Parcurge lista (user_id|username|email|stare|creat|ultima autentificare|istoric parolă|vechime) și confirmă că fiecare cont e cunoscut și încă necesar. Șterge sau dezactivează conturile orfane. Pe fiecare rând, meniul «Acțiuni» oferă: Activează, Dezactivează, Delogează (închide sesiunile active), Resetează 2FA (contul își reconfigurează 2FA la următoarea autentificare), Schimbă rolul (ID-ul din tabelul rolurilor) și Șterge contul. Înaintea fiecărei modificări rândurile atinse se salvează, deci se poate anula cu «Restaurează»."
+header = "Tip | ID | Utilizator | E-mail | Rol | Stare | Creat | Ultima autentificare | Istoric parolă | Vechime"
+
+[[rule.action]]
+label = "Activează"
+
+[[rule.action]]
+label = "Dezactivează"
+
+[[rule.action]]
+label = "Delogează"
+
+[[rule.action]]
+label = "Resetează 2FA"
+
+[[rule.action]]
+label = "Schimbă rolul"
+input = "ID-ul rolului nou (din tabelul rolurilor)"
+
+[[rule.action]]
+label = "Șterge contul"
+
+[[rule]]
+pattern = "ADMIN_ROLE |"
+title = "Rolurile de administrator"
+remediation = "Rolurile definite în System > Permissions > User Roles, cu numărul de conturi din fiecare. ID-ul din a doua coloană e cel cerut de acțiunea «Schimbă rolul». Un rol cu acces complet (Administrators) ar trebui să aibă cât mai puține conturi."
+header = "Tip | ID rol | Nume | Utilizatori"
+
+[[rule]]
+pattern = "ORPHANED_ROLE |"
+title = "Roluri de cont orfane"
+remediation = "Rânduri de tip U din authorization_role (legătura dintre un cont de administrator și rolul lui) al căror părinte nu mai e un rol existent, sau al căror cont nu mai există în admin_user. Apar când un rol e șters direct din baza de date, când un cont e șters fără rândul lui de rol, după migrări sau importuri incomplete, ori când cineva a umblat manual în tabelă; un cont cu un rând orfan pe lângă cel valid apărea înainte de două ori în listă. Nu dau acces în plus (Magento folosește rolul valid), dar sunt zgomot care ascunde modificări reale — de verificat mai ales dacă nimeni nu știe de ele. Butonul «Șterge rolul orfan» șterge DOAR acel rând din authorization_role (după ID-ul din a doua coloană), nu contul: contul își păstrează rolul valid, iar dacă nu avea altul, rămâne fără rol și nu se mai poate autentifica până primește unul (acțiunea «Schimbă rolul» din lista conturilor). Rolurile integrărilor (user_type 1, ex. conectori API) nu sunt luate în calcul. Rândul se salvează înainte, deci ștergerea se poate anula cu «Restaurează»."
+header = "Tip | ID rând | ID cont | Utilizator | Părinte"
+
+[[rule.action]]
+label = "Șterge rolul orfan"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"ADMIN_ACCOUNT" = "CONT_ADMIN"
+"ADMIN_ROLE" = "ROL_ADMIN"
+"ORPHANED_ROLE" = "ROL_ORFAN"
+"| missing account |" = "| cont inexistent |"
+" missing role" = " rol inexistent"
+"| ACTIVE |" = "| ACTIV |"
+"| inactive |" = "| inactiv |"
+"| never |" = "| niciodata |"
+"SUSPECT_NO_PASSWORD_HISTORY" = "SUSPECT_FARA_ISTORIC_PAROLA"
+"| has-history |" = "| are-istoric |"
+"CREATED_RECENTLY" = "CREAT_RECENT"
+"| has-history | old" = "| are-istoric | vechi"
+"SUSPECT_NO_PASSWORD_HISTORY | old" = "SUSPECT_FARA_ISTORIC_PAROLA | vechi"

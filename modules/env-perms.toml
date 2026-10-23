@@ -1,0 +1,44 @@
+# SMCstylus M2 Scaner – scan module env-perms.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "env-perms"
+version = "1.1.0"
+icon = "file-lock"
+name = "env.php and app/etc permissions"
+description = "Checks the permissions of the sensitive configuration files in app/etc (env.php holds the DB password and the encryption key)."
+category = "filesystem"
+kind = "surface"
+help = """
+Checks the permissions of the configuration files in app/etc, especially env.php and config.php. env.php stores the database password and the store's encryption key in clear text, so whoever can read it can open the database and decrypt its data.
+The risk matters most on shared hosting: any other account on the same machine can read a file marked “world-readable”, so a wrong permission is the same as leaking the DB password.
+The module emits WORLD_READABLE for env.php/config.php whose last permission digit is non-zero (readable by “others”) and ALERT_OTHERS_READ for any other file in app/etc with the read bit set for “others”. Any marker raises a finding of high severity; the fix is chmod 600. With no marker at all, the permissions are tight and everything is in order.
+"""
+
+[script]
+shell = '''
+# One row per file in app/etc that „others” can access:
+# MARKER | permission | owner | path | recommended permission
+for f in {{magento_root}}/app/etc/*; do
+  [ -f "$f" ] || continue
+  perm=$(stat -c '%a' "$f"); owner=$(stat -c '%U' "$f")
+  [ "${perm#"${perm%?}"}" = "0" ] && continue
+  case "$(basename "$f")" in
+    env.php|config.php) echo "WORLD_READABLE | $perm | $owner | $f | 600" ;;
+    *) echo "ALERT_OTHERS_READ | $perm | $owner | $f | ${perm%?}0" ;;
+  esac
+done
+'''
+
+[[rule]]
+when = "regex"
+pattern = "WORLD_READABLE|ALERT_OTHERS_READ"
+severity = "high"
+header = "Type | Permission | Owner | File | Recommended"
+fix = "chmod {cell:4} {path}"
+fix_scope = "app/etc"
+title = "Configuration files readable by other users"
+remediation = "Run chmod 600 on app/etc/env.php immediately — the file holds the database password and the Magento encryption key. On shared hosting, any other user on the server can read them if the file is world-readable. A common case is env.php with permission 644, readable by every user on the server. Apply the same treatment to any file in app/etc marked ALERT_OTHERS_READ. Every row has a «Fix» button that applies the recommended permission: 600 for env.php and config.php (secrets), and for the rest the same permission without the rights for «others» (e.g. 644 becomes 640). PHP runs as the files' owner, so the site still reads them."

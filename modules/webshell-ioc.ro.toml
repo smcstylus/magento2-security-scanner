@@ -1,0 +1,25 @@
+# SMCstylus M2 Scaner – scan module webshell-ioc.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Semnături de webshell în tot codul"
+description = "Cauta in tot codebase-ul tipare generice de webshell, semnaturi exacte de malware cunoscut si imagini poliglote cu PHP in pub/media"
+help = """
+Caută în tot codebase-ul (fără var, generated, static, .git, node_modules) trei categorii de urme de compromitere: tipare generice de webshell (eval pe base64_decode/gzinflate/gzuncompress/str_rot13, assert pe superglobale), semnături exacte de malware cunoscut (hash-uri de fișiere, un IP, markerul advert_hash) și imagini poliglote — fișiere care par .jpg/.png/.gif dar conțin «<?php» — în pub/media.
+Contează pentru că acestea sunt urme, nu riscuri teoretice: dacă apare ceva, {{site_name}} a fost deja atacat, nu doar este vulnerabil.
+Cum se citește: IOC_KNOWN și IOC_POLYGLOT (critical) sunt potriviri cu semnături confirmate de malware — tratează-le ca o compromitere activă; IOC_GENERIC (high) sunt tipare suspecte care cer verificare manuală fișier cu fișier, pentru că există rare utilizări legitime ale lor.
+NU șterge nimic înainte să copiezi dovada (fișierul plus stat-ul lui) în afara serverului. Scanarea atinge tot codul, deci poate dura — timeout-ul este de 600s.
+"""
+
+[[rule]]
+pattern = "IOC_KNOWN|IOC_POLYGLOT"
+title = "Semnătură confirmată de malware cunoscut"
+remediation = "NU șterge nimic înainte să copiezi dovada (fișierul + stat-ul lui) în afara serverului. Compară fișierul cu arhiva composer pristine a pachetului. O formă frecventă de skimmer este un .jpg poliglot în pub/media/wysiwyg, concatenat în checkout. După curățare rotește TOATE credențialele: DB, crypt key, parole admin, chei API."
+
+[[rule]]
+pattern = "IOC_GENERIC"
+title = "Tipare de webshell — verifică manual fiecare fișier"
+remediation = "Confruntă calea cu pachetul composer de proveniență și conținutul cu sursa pristine. Există foarte puține utilizări legitime ale acestor tipare (eval pe base64_decode/gzinflate, assert pe superglobale) — tratează fiecare fișier ca suspect până la proba contrarie."

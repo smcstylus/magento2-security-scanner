@@ -1,0 +1,92 @@
+# SMCstylus M2 Scaner – scan module rest-anonymous-write.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Rute REST anonime care modifica date"
+description = "Inventariaza rutele API REST marcate anonymous si le separa pe cele care SCRIU (POST/PUT/DELETE/PATCH) de cele care doar citesc"
+help = """
+Citește toate fișierele webapi.xml și listează rutele REST declarate «anonymous» (accesibile fără token și fără sesiune). Pentru fiecare rută care SCRIE spune dacă magazinul standard o folosește și ce faci cu ea: REST_SIGUR_DE_BLOCAT = nefolosită de magazinul din browser, sigur de blocat dacă nu ai aplicație mobilă/headless; REST_DEPINDE = necesară doar pentru o funcție anume (scrisă în coloana Recomandare); REST_MODUL_TERT = adăugată de un modul terț, de verificat înainte; REST_NECESAR = folosită de checkout, nu se blochează (fără buton). Coloana Blocată arată dacă există deja o regulă în .htaccess (din aplicație sau manuală). Magento nu are ecran în admin pentru stingerea rutelor REST — de aceea blocarea se face în .htaccess, exact pe metodă și cale.
+"""
+
+[[rule]]
+pattern = "REST_SAFE_TO_BLOCK"
+title = "Rute REST anonime pe care magazinul standard nu le folosește — sigur de blocat"
+remediation = "Magazinul din browser (tema Luma/Porto) nu folosește aceste rute: înregistrarea, resetarea parolei și coșul merg prin formularele site-ului, nu prin API. Ele există pentru aplicații mobile și magazine headless, iar până atunci sunt doar ușă deschisă: crearea de conturi fără să intri pe site, mii de coșuri create de boți, urcarea de fișiere prin opțiunile de produs, ghicirea parolelor clienților. Dacă nu ai aplicație mobilă sau headless, blochează-le. «Blochează ruta» adaugă în .htaccess-ul site-ului o regulă care răspunde 403 exact acestei metode și căi (parametrii ca :cartId acceptă orice valoare), fără să atingă rutele vecine; «Deblochează ruta» o scoate. Ce se întâmplă după blocare: orice aplicație care folosea ruta primește 403 — magazinul din browser nu e afectat pentru rutele marcate «sigur», dar o aplicație mobilă, un front-end headless/PWA sau o integrare care o folosea ar înceta să meargă. Dacă după o blocare ceva nu mai funcționează, deblochează ruta din același tabel. Atenție: multe dintre aceste operații există și în GraphQL (/graphql, ex. crearea de cont); blocarea rutei REST nu le oprește și pe acolo."
+header = "Tip | Metodă | Rută | Modul | Blocată | Recomandare"
+
+[[rule.action]]
+label = "Blochează ruta"
+
+[[rule.action]]
+label = "Deblochează ruta"
+
+[[rule]]
+pattern = "REST_THIRD_PARTY"
+title = "Rute REST anonime de scriere adăugate de module terțe"
+remediation = "Rutele din Magento core trec printr-o revizuire de securitate; acestea au fost adăugate de module instalate ulterior, fără să apară în interfață. Înainte să blochezi, verifică în codul modulului dacă magazinul o folosește (de exemplu un calculator de preț din pagina de produs care trimite cereri la API) — dacă o blochezi și o folosea, funcția aceea se oprește. Dacă modulul nu e folosit deloc, dezactivarea lui e soluția completă. «Blochează ruta» adaugă în .htaccess-ul site-ului o regulă care răspunde 403 exact acestei metode și căi (parametrii ca :cartId acceptă orice valoare), fără să atingă rutele vecine; «Deblochează ruta» o scoate. Ce se întâmplă după blocare: orice aplicație care folosea ruta primește 403 — magazinul din browser nu e afectat pentru rutele marcate «sigur», dar o aplicație mobilă, un front-end headless/PWA sau o integrare care o folosea ar înceta să meargă. Dacă după o blocare ceva nu mai funcționează, deblochează ruta din același tabel. Atenție: multe dintre aceste operații există și în GraphQL (/graphql, ex. crearea de cont); blocarea rutei REST nu le oprește și pe acolo."
+header = "Tip | Metodă | Rută | Modul | Blocată | Recomandare"
+
+[[rule.action]]
+label = "Blochează ruta"
+
+[[rule.action]]
+label = "Deblochează ruta"
+
+[[rule]]
+pattern = "REST_DEPENDS"
+title = "Rute REST anonime care depind de cum folosești magazinul"
+remediation = "Checkout-ul standard nu le folosește, dar pot fi necesare pentru o funcție anume: mesajele cadou, plasarea comenzii dintr-o aplicație headless, autentificarea de admin prin API (user + parolă, cu pașii 2FA). Coloana Recomandare spune de ce depinde fiecare. Dacă nu folosești funcția, blocarea închide o țintă pentru atacuri (ex. ghicirea parolelor de admin prin API). «Blochează ruta» adaugă în .htaccess-ul site-ului o regulă care răspunde 403 exact acestei metode și căi (parametrii ca :cartId acceptă orice valoare), fără să atingă rutele vecine; «Deblochează ruta» o scoate. Ce se întâmplă după blocare: orice aplicație care folosea ruta primește 403 — magazinul din browser nu e afectat pentru rutele marcate «sigur», dar o aplicație mobilă, un front-end headless/PWA sau o integrare care o folosea ar înceta să meargă. Dacă după o blocare ceva nu mai funcționează, deblochează ruta din același tabel. Atenție: multe dintre aceste operații există și în GraphQL (/graphql, ex. crearea de cont); blocarea rutei REST nu le oprește și pe acolo."
+header = "Tip | Metodă | Rută | Modul | Blocată | Recomandare"
+
+[[rule.action]]
+label = "Blochează ruta"
+
+[[rule.action]]
+label = "Deblochează ruta"
+
+[[rule]]
+pattern = "REST_NEEDED"
+title = "Rute REST anonime necesare checkout-ului — nu le bloca"
+remediation = "Checkout-ul din browser le folosește pentru verificarea e-mailului, livrare, plată, totaluri și codul de reducere. Dacă le-ai bloca, clienții n-ar mai putea plasa comenzi ca vizitatori — de aceea aici nu există buton de blocare. Protecția lor vine din validarea Magento și din monitorizare (IP Scanner, Attack probes)."
+header = "Tip | Metodă | Rută | Modul | Blocată | Recomandare"
+
+[[rule]]
+pattern = "rest_anon_read"
+title = "Rute REST anonime care doar citesc"
+remediation = "De obicei intenționat (catalog public, informații de livrare). Verifică totuși dacă vreuna expune date care n-ar trebui să fie publice."
+
+[[rule]]
+pattern = "summary:"
+title = "Dimensiunea suprafeței REST"
+remediation = "Magento nu oferă niciun ecran în admin unde să vezi lista rutelor REST și să le stingi pe cele nefolosite. Numărul total arată cât de mare e suprafața pe care nu o poți controla din interfață."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"NOTE: no webapi.xml found" = "NOTE: niciun webapi.xml gasit"
+"rest_anon_read:" = "rest_anonim_citeste:"
+"summary: " = "rezumat: "
+" REST routes in total" = " rute REST in total"
+"needed: the checkout checks whether the e-mail already has an account" = "necesar: checkout-ul verifică dacă e-mailul are deja cont"
+"needed: the shipping and payment steps of the checkout" = "necesar: pașii de livrare și plată din checkout"
+"needed: the discount code in the checkout" = "necesar: codul de reducere din checkout"
+"safe: the store's registration uses the form, not the API — this route lets anyone create accounts without visiting the site" = "sigur: înregistrarea din magazin folosește formularul, nu API-ul — ruta permite crearea de conturi fără să intri pe site"
+"safe: the store's password reset uses the form" = "sigur: resetarea parolei din magazin folosește formularul"
+"safe: the standard cart is created by «Add to cart»; bots create thousands of carts through this route" = "sigur: coșul standard se creează la «Adaugă în coș»; boții creează mii de coșuri prin această rută"
+"safe: the store's cart uses forms; this route is the classic path for uploading files (webshells) through product options" = "sigur: coșul din magazin folosește formulare; ruta e calea clasică de urcare a fișierelor (webshell) prin opțiuni de produs"
+"safe if you have no mobile app: customer login through the API — a target for password guessing" = "sigur dacă nu ai aplicație mobilă: autentificarea clienților prin API — țintă pentru ghicirea parolelor"
+"depends: placing the order through the API is used only by headless apps (the standard checkout uses payment-information)" = "depinde: plasarea comenzii prin API e folosită doar de aplicații headless (checkout-ul standard folosește payment-information)"
+"depends: used only if gift messages are enabled in the checkout" = "depinde: folosit doar dacă mesajele cadou sunt activate în checkout"
+"depends: only if an external app logs in with an admin username and password (OAuth integrations don't need it); otherwise it is a target for guessing admin passwords" = "depinde: doar dacă o aplicație externă se loghează cu user și parolă de admin (integrările OAuth nu au nevoie); altfel e țintă pentru ghicirea parolelor de admin"
+"depends: the 2FA step of admin login through the API — useless if you block /V1/integration/admin/token" = "depinde: pasul 2FA al autentificării de admin prin API — inutil dacă blochezi /V1/integration/admin/token"
+"to check: a route added by a third-party module — see in its code whether the store uses it (e.g. a price calculator on the product page) before blocking it" = "de verificat: rută adăugată de un modul terț — vezi în codul lui dacă magazinul o folosește (ex. un calculator de preț din pagina de produs) înainte să o blochezi"
+"depends: not used by the standard checkout; check whether an app or an integration uses it" = "depinde: nefolosită de checkout-ul standard; verifică dacă o folosește o aplicație sau o integrare"
+"REST_SAFE_TO_BLOCK" = "REST_SIGUR_DE_BLOCAT"
+"REST_THIRD_PARTY" = "REST_MODUL_TERT"
+"REST_DEPENDS" = "REST_DEPINDE"
+"REST_NEEDED" = "REST_NECESAR"
+"| yes (manual) |" = "| da (manual) |"
+"| yes |" = "| da |"
+"| no |" = "| nu |"

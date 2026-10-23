@@ -1,0 +1,41 @@
+# SMCstylus M2 Scaner – scan module recent-php.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "recent-php"
+version = "1.0.0"
+icon = "history"
+name = "Recently modified PHP"
+description = "Lists the PHP files modified in the last 14 days in the code (pub/app/lib, excluding static and media) and separately in vendor."
+category = "filesystem"
+kind = "change"
+help = """
+Lists the PHP files modified in the last 14 days, in two categories: your own code (pub, app, lib — excluding pub/static and pub/media) and separately vendor. A PHP file with a recent modification date in a place where no deploy took place is the classic sign of an unauthorized change.
+vendor/ is not touched between deploys, so any entry marked VENDOR_RECENT is raised as high severity and must be checked immediately against the original package from composer. The lines with no marker are informational only (severity info, at most 40 kept): you compare them by hand with the known deploys, and whatever does not match a documented deploy is investigated file by file.
+Known limit: an attacker who forges the mtime (sets it in the past) does NOT show up here — for files with a forged date there is the vendor-integrity scan, which compares sha256 fingerprints, not dates.
+"""
+
+[script]
+shell = '''
+find {{magento_root}}/pub {{magento_root}}/app {{magento_root}}/lib -type f -name '*.ph*' -mtime -14 \
+  -not -path '{{magento_root}}/pub/static/*' -not -path '{{magento_root}}/pub/media/*' \
+  -printf '%TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null
+find {{magento_root}}/vendor -type f -name '*.php' -mtime -14 -printf 'VENDOR_RECENT: %TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null
+'''
+
+[[rule]]
+when = "regex"
+pattern = "VENDOR_RECENT"
+severity = "high"
+title = "Recently modified PHP files in vendor"
+remediation = "vendor/ does not change between deploys — any PHP file with a recent mtime there is suspected of infection and is checked immediately against the original package (composer). WARNING: a FORGED mtime (attackers often backdate the mtime of infected core files by years) does NOT show up here — that is what the vendor-integrity scan is for."
+
+[[rule]]
+when = "nonempty"
+severity = "info"
+title = "PHP files modified in the last 14 days — check against the known deploys"
+remediation = "Compare every file in the list with the dates of the known deploys. Any change that does not match a documented deploy is investigated file by file."
+max_evidence = 40

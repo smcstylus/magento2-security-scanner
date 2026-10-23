@@ -1,0 +1,77 @@
+# SMCstylus M2 Scaner – scan module upload-validators.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Validarea fișierelor încărcate"
+description = "Verifica fiecare uploader din instalare: foloseste lista alba de extensii, lista neagra, sau nimic; si daca numele fisierului vine de la client"
+help = """
+Inventariază fiecare uploader de fișiere din instalare (core și module terțe, găsit prin UploaderFactory și File\\Uploader) și îl clasifică după cum validează extensia: listă albă (setAllowedExtensions — sigur), nimic, sau lista neagră implicită a Magento pentru opțiunile de produs de tip fișier; semnalează separat uploaderele care păstrează numele ales de client.
+Contează pentru că o listă albă acceptă doar extensii cunoscute (jpg,png,…), pe când lista neagră implicită are doar două intrări (php,exe), deci .php7/.php8/.pht/.phar/.phtml trec — exact extensiile folosite pentru webshell-uri.
+Cum se citește, în funcție de cine poate ajunge la uploader: UPLOADER_PUBLIC_FARA_LISTA (high) e accesibil din frontend fără listă albă, cel mai periculos; CORE_LISTA_NEAGRA (high) semnalează dependența de lista neagră implicită; NUME_DE_LA_CLIENT (medium) lasă clientul să aleagă extensia; UPLOADER_ADMIN_FARA_LISTA și UPLOADER_FARA_LISTA (low) presupun un cont de admin.
+Linia «rezumat» (info) numără câte uploadere din total folosesc o listă albă de extensii — pe {{site_name}} e termenul de comparație pentru restul constatărilor.
+"""
+
+[[rule]]
+pattern = "FOLDER_OPEN"
+title = "Folder de upload deschis la scriere, dar nefolosit"
+remediation = "Folderul primește fișiere de la vizitatori (uploaduri anonime), dar nicio funcție din magazin nu-l folosește — e exact locul în care ajung webshell-urile. Butonul pune 555 (nimeni nu mai poate scrie acolo). Dacă activezi mai târziu o funcție reală de upload (opțiuni de produs sau atribute de tip fișier), redă dreptul de scriere (755) din Setări > Foldere."
+header = "Stare | Permisiune | Folder | Folosit de | Recomandat"
+fix_label = "Blochează (555)"
+
+[[rule]]
+pattern = "FOLDER_IN_USE|FOLDER_LOCKED"
+title = "Folderele de upload: folosite sau deja blocate"
+remediation = "FOLDER_FOLOSIT: magazinul are funcții care scriu acolo, deci folderul trebuie să rămână deschis — protecția vine din lista albă de extensii și din .htaccess-ul din pub/media care blochează execuția PHP. FOLDER_BLOCAT: folderul e deja 555, nimic nu mai poate scrie în el."
+header = "Stare | Permisiune | Folder | Folosit de | Recomandat"
+
+[[rule]]
+pattern = "UPLOADER_PUBLIC_NO_ALLOWLIST"
+title = "Uploader accesibil din frontend, fără listă albă de extensii"
+remediation = "Acestea sunt locurile prin care un vizitator poate pune un fișier pe server fără ca extensia să fie verificată printr-o listă albă. Verifică fiecare: dacă funcția nu e folosită, blochează scrierea în directorul ei (chmod 555 pe folderul din pub/media) — e o cale frecventă de intrare pentru webshell-uri. Dacă funcția E folosită, impune o listă albă (jpg,jpeg,png,gif,pdf), re-encodează imaginile și salvează cu nume generat de server."
+header = "Tip | Modul | Fișier"
+
+[[rule]]
+pattern = "CORE_DENYLIST"
+title = "Opțiunile de produs de tip fișier se bazează pe o listă neagră"
+remediation = "Când o opțiune de produs nu are câmpul «File Extensions» completat, Magento cade pe lista neagră catalog/custom_options/forbidden_extensions, al cărei implicit este «php,exe» — două intrări. Extensiile .php7, .php8, .pht, .phar, .phtml trec, și sunt exact cele folosite în atacuri. Completează lista albă pe FIECARE opțiune de tip fișier; dacă nu folosești funcția, blochează scrierea în pub/media/custom_options. Butonul «Extinde lista» setează o listă neagră completă (toate variantele php, phtml, pht, phar, scripturi, html, svg) și golește cache-ul de configurare — tot o listă neagră, dar fără găurile evidente."
+header = "Tip | Setare | Valoare | Intrări"
+fix_label = "Extinde lista"
+
+[[rule]]
+pattern = "CLIENT_SUPPLIED_NAME"
+title = "Uploader care păstrează numele trimis de client"
+remediation = "setAllowRenameFiles(false) lasă clientul să aleagă numele fișierului de pe disc, deci și extensia. Numele generat de server (un hash plus extensia dedusă din conținutul real) elimină singur întreaga clasă de atac: shell.php8 devine a7f3e9.gif."
+header = "Tip | Modul | Fișier"
+
+[[rule]]
+pattern = "UPLOADER_ADMIN_NO_ALLOWLIST|UPLOADER_NO_ALLOWLIST"
+title = "Uploadere fără listă albă, accesibile doar din admin"
+remediation = "Risc mai mic, pentru că presupun un cont de administrator. Rămân relevante dacă un cont de admin este compromis — un cont fals cu drepturi complete poate rămâne nedescoperit zile întregi."
+header = "Tip | Modul | Fișier"
+
+[[rule]]
+pattern = "summary:"
+title = "Inventarul uploaderelor din instalare"
+remediation = "Raportul numără câte uploadere folosesc o listă albă de extensii. Un modul terț bine scris o face (Amasty_Rma: jpg,jpeg,gif,png,pdf plus nume generat de server); Magento core, pentru opțiunile de produs, nu."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"CORE_DENYLIST" = "CORE_LISTA_NEAGRA"
+"NOTE: no uploader found (unusual install?)" = "NOTE: niciun uploader gasit (instalare neobisnuita?)"
+"UPLOADER_ADMIN_NO_ALLOWLIST" = "UPLOADER_ADMIN_FARA_LISTA"
+"UPLOADER_PUBLIC_NO_ALLOWLIST" = "UPLOADER_PUBLIC_FARA_LISTA"
+"UPLOADER_NO_ALLOWLIST" = "UPLOADER_FARA_LISTA"
+"CLIENT_SUPPLIED_NAME" = "NUME_DE_LA_CLIENT"
+"summary: " = "rezumat: "
+" uploaders, " = " uploadere, "
+" with an extension allowlist" = " cu lista alba de extensii"
+"FOLDER_OPEN" = "FOLDER_DESCHIS"
+"FOLDER_IN_USE" = "FOLDER_FOLOSIT"
+"FOLDER_LOCKED" = "FOLDER_BLOCAT"
+"| nothing |" = "| nimic |"
+" file-type product options" = " optiuni de produs de tip fisier"
+" file-type address attributes" = " atribute de adresa de tip fisier"
+" file-type customer attributes" = " atribute de client de tip fisier"

@@ -1,0 +1,99 @@
+# SMCstylus M2 Scaner – scan module csrf-formkey.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "csrf-formkey"
+version = "1.0.0"
+icon = "shield"
+name = "Controllers that opt out of CSRF validation"
+description = "Finds the controllers that explicitly disable anti-CSRF protection (validateForCsrf returns true), split between frontend and admin"
+category = "web"
+kind = "surface"
+timeout_secs = 300
+help = """
+The module looks for controllers that explicitly opt out of anti-CSRF protection: those that implement CsrfAwareActionInterface and return 'return true' from validateForCsrf, meaning they accept any POST request regardless of where it comes from. It splits them between frontend and admin.
+It matters because, without the form key check, any foreign site can trigger the action on behalf of a visitor who has an open session on the store (CSRF attack). For endpoints called by external systems (payment webhooks) disabling it is necessary — there is no form — but then the sender must be validated some other way.
+How to read the result: CSRF_OFF_UNEXPECTED (medium) = a controller without protection that does NOT look like an integration point, to be checked in code; csrf_off_webhook (info) = an integration endpoint where disabling is expected; CSRF_OFF_ADMIN (low) = an admin controller, lower risk because it presumes an administrator session; summary (info) = how many controllers opted out of the check compared with the total surface of POST controllers in the frontend.
+"""
+
+[script]
+shell = '''
+cd {{magento_root}} || exit 2
+
+# By default Magento checks the form key on every POST in the frontend.
+# A controller can skip the check by implementing CsrfAwareActionInterface
+# and returning true from validateForCsrf — then the request is accepted no matter
+# where it comes from. For endpoints called by other systems (payment
+# webhooks) it is needed; for the rest it means any foreign site can send
+# requests on behalf of a logged-in visitor.
+
+FILES=$(grep -rlF --include="*.php" "validateForCsrf" app/code vendor 2>/dev/null \
+        | grep -vE "/dev/tests/|/_files/|/Test/|/tests/" | sort -u)
+
+if [ -z "$FILES" ]; then
+  echo "NOTE: no controller implements CsrfAwareActionInterface"
+  exit 0
+fi
+
+TOTAL=0; OFF=0
+for f in $FILES; do
+  TOTAL=$((TOTAL+1))
+  # The method body: the lines after the declaration. «return true» there
+  # means «accept any request».
+  if grep -A8 "function validateForCsrf" "$f" 2>/dev/null | grep -qE "return[[:space:]]+true[[:space:]]*;"; then
+    OFF=$((OFF+1))
+    # Endpoints called by external systems (payments, integrations) CANNOT have
+    # a form key — there is no form. We recognize them by name and
+    # report them separately, so only the unexpected ones stay in the foreground.
+    case "$f" in
+      *Adminhtml*|*/adminhtml/*)
+        echo "CSRF_OFF_ADMIN: $f" ;;
+      *[Ww]ebhook*|*[Ww]ebHook*|*[Ii]pn*|*[Cc]allback*|*[Nn]otif*|*[Rr]eturn*|*[Cc]ancel*|*[Rr]esponse*|*[Rr]edirect*|*[Tt]oken*|*[Ss]ilent*)
+        echo "csrf_off_webhook: $f" ;;
+      *)
+        echo "CSRF_OFF_UNEXPECTED: $f" ;;
+    esac
+  fi
+done
+
+# Frontend controllers that accept POST — the surface the check applies to;
+# useful for comparison.
+POSTC=$(grep -rlF --include="*.php" "HttpPostActionInterface" app/code vendor/magento 2>/dev/null \
+        | grep -vE "/dev/tests/|/_files/|/Test/|Adminhtml" | wc -l)
+
+echo "summary: $TOTAL controllers with CsrfAwareActionInterface, $OFF with the check disabled, $POSTC POST controllers in the frontend"
+'''
+
+[[rule]]
+when = "regex"
+pattern = "CSRF_OFF_UNEXPECTED"
+severity = "medium"
+title = "Controllers with anti-CSRF protection disabled, for no apparent reason"
+remediation = "These accept POST requests regardless of where they come from, without a form key, and do not carry the name of an endpoint called by an external system. It means a foreign site can trigger the action on behalf of a visitor who has an open session on the store. Check in code what each one does: if it is not an integration point, the protection should be re-enabled. If it is, confirm that it validates the sender some other way — signature, shared secret or IP allowlist."
+max_evidence = 25
+
+[[rule]]
+when = "regex"
+pattern = "csrf_off_webhook"
+severity = "info"
+title = "Integration endpoints with CSRF disabled (expected)"
+remediation = "Notifications from payment processors and integration calls cannot carry a form key, because they do not come from a form. Disabling it is correct here. The check that matters in its place is validation of the sender in each one's code — signature or secret."
+max_evidence = 20
+
+[[rule]]
+when = "regex"
+pattern = "CSRF_OFF_ADMIN"
+severity = "low"
+title = "Admin controllers with anti-CSRF protection disabled"
+remediation = "Lower risk, because they presume an administrator session. It matters if an administrator visits a hostile page while logged in — then the action runs with their privileges."
+max_evidence = 15
+
+[[rule]]
+when = "regex"
+pattern = "summary:"
+severity = "info"
+title = "State of anti-CSRF validation in the installation"
+remediation = "The report compares the number of controllers that opted out of the check with the total surface of POST controllers in the frontend."

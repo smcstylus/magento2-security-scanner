@@ -1,0 +1,168 @@
+# SMCstylus M2 Scaner – verdict rules.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+# The verdict rules for reviews (spec §4.3). The order of the verdicts is fixed:
+# attack -> bot -> question -> not suspicious; within a verdict, the rules apply
+# in file order. Override/extend by `id` (and individual thresholds in
+# [settings]) from `review-rules.toml` in the app's configuration folder.
+#
+# Regexes apply to the normalized text: lowercase, no diacritics (ă->a,
+# é->e, ß->ss...), typographic apostrophes/quotes -> ASCII, collapsed spaces.
+# The text = title + "\n" + detail (+ the name, when `nickname = true`).
+#
+# Fields: id, verdict (attack|bot|question), regex, label (English), label_ro (Romanian translation),
+#   nickname (also searches the name), needs_qmark (also requires a "?" in the text),
+#   show_match (adds the matched piece to the reason, max 24 characters; only for
+#   code/keywords, never for contact data),
+#   support ("bot" only: a supporting signal; it never gives the verdict alone, it is added as
+#   "+ <label>" to the reason of a strong bot signal; not even two supporting signals
+#   together give "bot"),
+#   own_host_ok (links to the shop's own domain, the host in the product URL,
+#   do not count; the first participating capture group = the authority; only a clean one
+#   [a-z0-9.-] + optional :port is exempt; with "@", "\", "%" etc. the browser could
+#   see another host than we do, so the link counts). The own_host_ok rules apply
+#   to the lowercase-only text (no diacritic folding), so the host is the
+#   real one: "boutique-tést.fr" does not become "boutique-test.fr".
+
+[settings]
+# Nonsense text: a title of one long word, with few vowels and a long
+# run of consonants, with the detail under `gibberish_max_detail_chars` characters.
+gibberish_min_title_len = 6
+gibberish_max_vowel_ratio = 0.2
+gibberish_min_consonant_run = 6
+gibberish_max_detail_chars = 10
+# Burst: at least N reviews from different names within at most `burst_window_secs`.
+burst_min_reviews = 3
+burst_window_secs = 60
+# Bulk import, not a burst: at least this many reviews with exactly the same second (a
+# migration that puts the same date on every row) do not give "bot" through the burst. A wave
+# spread over time stays a burst however large it is.
+burst_import_min = 20
+# The same detail under different names = bot. Below the threshold it does not count: banal phrases
+# ("Très bon produit, je recommande") are also written by different real customers.
+duplicate_min_chars = 50
+# Foreign alphabet (Cyrillic/CJK) on the shops with these languages.
+foreign_script_langs = ["fr", "de", "it", "ro", "en", "es", "nl", "pt"]
+foreign_script_min_chars = 3
+# Random name (mixed letters + digits, no spaces): a supporting signal only;
+# alone it never gives "bot", it is added to the reason of another bot signal.
+random_nick_min_len = 6
+random_nick_max_len = 16
+
+# ---------------------------------------------------------------- attack / malware
+
+[[rule]]
+id = "attack-template"
+verdict = "attack"
+nickname = true
+show_match = true
+regex = '''\{\{\s*[a-z]+|\$\{'''
+label = "template injection probe"
+label_ro = "sondă de injecție în șablon"
+
+[[rule]]
+id = "attack-html"
+verdict = "attack"
+nickname = true
+show_match = true
+# No space between "<" and the tag ("prix < base de gamme" is prose); on… attributes =
+# only as real event names or inside an open tag (no length limit, and
+# across lines; the regex is linear); "online = 120 €", "prix < 100 € online = …" are prose.
+regex = '''</?(?:script|iframe|svg|object|embed|img|body|form|meta|link|style|base)\b|<[a-z][^>]*[\s"'/]on[a-z]{3,}\s*=|\bon(?:error|load|unload|beforeunload|click|auxclick|dblclick|contextmenu|mouse[a-z]+|focus[a-z]*|blur|key[a-z]+|change|submit|input|invalid|reset|select[a-z]*|animation[a-z]+|transition[a-z]+|pointer[a-z]+|toggle|begin|end|wheel|scroll|resize|drag[a-z]*|drop|copy|cut|paste|play[a-z]*|pause|abort|canplay[a-z]*|durationchange|emptied|ended|seek[a-z]*|stalled|suspend|timeupdate|volumechange|waiting|loadstart|loadeddata|loadedmetadata|progress|ratechange|message|hashchange|popstate|storage|show|search)\s*=|javascript\s*:|vbscript\s*:|<\?php|<\?='''
+label = "injected HTML/JavaScript"
+label_ro = "cod HTML/JavaScript injectat"
+
+[[rule]]
+id = "attack-sql"
+verdict = "attack"
+nickname = true
+show_match = true
+regex = '''\bunion\s+(?:all\s+)?select\b|\bsleep\s*\(\s*\d+\s*\)|\bbenchmark\s*\(\s*\d|\bwaitfor\s+delay\b|'\s*or\s+'?\d+'?\s*=\s*'?\d+|\binformation_schema\b|\bload_file\s*\(|\binto\s+outfile\b'''
+label = "SQL injection"
+label_ro = "injecție SQL"
+
+[[rule]]
+id = "attack-php"
+verdict = "attack"
+nickname = true
+show_match = true
+# Traversal: repeated "../" or towards a system file; "Bof.../livraison" is prose.
+regex = '''\bbase64_decode\s*\(|\beval\s*\(|\bshell_exec\s*\(|\bpassthru\s*\(|(?:^|[^.])(?:\.\.[/\\]){2,}|(?:^|[^.])\.\.[/\\](?:etc/passwd|etc/shadow|app/etc|wp-config|windows[/\\])'''
+label = "PHP code or path traversal"
+label_ro = "cod PHP sau traversare de căi"
+
+# ------------------------------------------------------------------ bot / spam
+# E-mail and phone are only supporting signals (`support`): a real customer who
+# asks to be called stays "question", a negative review with an e-mail stays green.
+
+[[rule]]
+id = "bot-link"
+verdict = "bot"
+own_host_ok = true
+regex = '''https?://([^\s/?#]+)|\bwww\.([^\s/?#]+)|\[url|\[link|<a\s+href'''
+label = "link in review"
+label_ro = "link în recenzie"
+
+[[rule]]
+id = "bot-spam-words"
+verdict = "bot"
+show_match = true
+# "Casino" is also a French supermarket chain (kept: the spec asks for it).
+# crypto without free suffixes: "cryptogramme" = the card security code (FR);
+# porn without free suffixes: "Pornic" is a town.
+regex = '''\b(?:casinos?|cazino|kasino|viagra|cialis|crypto(?:s|currency|currencies|monnaies?)?|bitcoins?|loans?|porn(?:o|os|ography|hub)?|seo|backlinks?|betting|bet365|forex|escort|pariuri|scommesse|onlyfans|sportwetten)\b'''
+label = "spam words"
+label_ro = "cuvinte de spam"
+
+[[rule]]
+id = "bot-email"
+verdict = "bot"
+support = true
+regex = '''[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}'''
+label = "e-mail in text"
+label_ro = "e-mail în text"
+
+[[rule]]
+id = "bot-phone"
+verdict = "bot"
+support = true
+regex = '''(?:\+|\b00)\d{2}[\s.-]?\d(?:[\s.-]?\d){6,}|\b0[1-9](?:[\s.-]?\d{2}){4}\b'''
+label = "phone in text"
+label_ro = "telefon în text"
+
+# ------------------------------------------------------------------- question
+
+# Question forms: they count only together with "?" (a complaint worded as
+# a question is still a question).
+[[rule]]
+id = "question-form"
+verdict = "question"
+needs_qmark = true
+show_match = true
+regex = '''\b(?:est-(?:il|elle|ce)|est ce que|ou|comment|pourriez-vous|pouvez-vous|puis-je|peut-on|combien|quand|pourquoi|quel(?:le)?s?|wo|wie|wann|warum|welche[rsnm]?|kann (?:ich|man)|konnen sie|gibt es|ist es moglich|se poate|unde|cum|cand|de ce|puteti|aveti|e possibile|dove|come|quando|perche|potete|is it possible|where|how|when|why|what|can (?:i|you|we)|could you|do you|is there)\b'''
+label = "question"
+label_ro = "întrebare"
+
+# Question start without "?": only inverted forms (which cannot be statements), at
+# the start of a sentence or after a greeting. "se poate", "è possibile", "kann man"
+# are missing on purpose: they are also statements ("nu se poate mai bine").
+[[rule]]
+id = "question-opener"
+verdict = "question"
+show_match = true
+regex = '''(?:^|[.!\n]\s*|\b(?:bonjour|bonsoir|hallo|guten tag|guten morgen|buna ziua|buna|buongiorno|salve|hello|hi)\b[\s,!]*)(?:est-il possible|est-ce (?:qu'il est )?possible|est-ce que|pourriez-vous|pouvez-vous|puis-je|peut-on|ist es moglich|konnen sie|konnten sie|is it possible|could you|can you|would it be possible)\b'''
+label = "question opener"
+label_ro = "început de întrebare"
+
+# Explicit request words: a question even without "?".
+[[rule]]
+id = "question-request"
+verdict = "question"
+show_match = true
+regex = '''\b(?:question|frage|anfrage|intrebare|domanda|j'aimerais (?:connaitre|savoir))\b'''
+label = "explicit request"
+label_ro = "cerere explicită"

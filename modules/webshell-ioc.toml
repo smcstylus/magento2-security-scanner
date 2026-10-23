@@ -1,0 +1,45 @@
+# SMCstylus M2 Scaner – scan module webshell-ioc.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "webshell-ioc"
+version = "1.0.0"
+icon = "bug"
+name = "Webshell signatures across the whole codebase"
+description = "Searches the whole codebase for generic webshell patterns, exact known malware signatures and polyglot images containing PHP in pub/media"
+category = "integrity"
+kind = "traces"
+timeout_secs = 600
+help = """
+Searches the whole codebase (without var, generated, static, .git, node_modules) for three categories of compromise traces: generic webshell patterns (eval on base64_decode/gzinflate/gzuncompress/str_rot13, assert on superglobals), exact known malware signatures (file hashes, an IP, the advert_hash marker) and polyglot images — files that look like .jpg/.png/.gif but contain “<?php” — in pub/media.
+It matters because these are traces, not theoretical risks: if anything shows up, {{site_name}} has already been attacked, not merely vulnerable.
+How to read it: IOC_KNOWN and IOC_POLYGLOT (critical) are matches against confirmed malware signatures — treat them as an active compromise; IOC_GENERIC (high) are suspicious patterns that call for manual checking file by file, because rare legitimate uses of them exist.
+Do NOT delete anything before copying the evidence (the file plus its stat) off the server. The scan touches all the code, so it can take a while — the timeout is 600s.
+"""
+
+[script]
+shell = '''
+cd {{magento_root}} || exit 2
+EX="--exclude-dir=var --exclude-dir=generated --exclude-dir=static --exclude-dir=.git --exclude-dir=node_modules"
+grep -rlaE $EX --include="*.ph*" 'eval[[:space:]]*\((base64_decode|gzinflate|gzuncompress|str_rot13)|assert[[:space:]]*\(\$_(GET|POST|REQUEST|COOKIE)' . 2>/dev/null | sed "s/^/IOC_GENERIC: /"
+grep -rlaF $EX --include="*.ph*" -e "advert_hash" -e "106.14.40.200" -e "ff0defb3f00971bd0f6c80d697b417da" -e "17028f487cb2a84607646da3ad3878ec" . 2>/dev/null | sed "s/^/IOC_KNOWN: /"
+grep -rlaF $EX --include="*.jpg" --include="*.jpeg" --include="*.png" --include="*.gif" --include="*.ico" "<?php" pub/media 2>/dev/null | sed "s/^/IOC_POLYGLOT: /"
+'''
+
+[[rule]]
+when = "regex"
+pattern = "IOC_KNOWN|IOC_POLYGLOT"
+severity = "critical"
+title = "Confirmed known malware signature"
+remediation = "Do NOT delete anything before copying the evidence (the file + its stat) off the server. Compare the file against the pristine composer archive of the package. A common skimmer form is a polyglot .jpg in pub/media/wysiwyg, concatenated into the checkout. After cleanup rotate ALL credentials: DB, crypt key, admin passwords, API keys."
+
+[[rule]]
+when = "regex"
+pattern = "IOC_GENERIC"
+severity = "high"
+title = "Webshell patterns — check every file manually"
+remediation = "Match the path against the composer package it comes from and the content against the pristine source. There are very few legitimate uses of these patterns (eval on base64_decode/gzinflate, assert on superglobals) — treat every file as suspect until proven otherwise."
+max_evidence = 40

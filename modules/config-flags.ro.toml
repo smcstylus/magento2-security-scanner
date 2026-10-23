@@ -1,0 +1,31 @@
+# SMCstylus M2 Scaner – scan module config-flags.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Setări de configurare riscante"
+description = "Cauta in core_config_data setarile care slabesc securitatea: debug pe plati, form key oprit, admin pe HTTP, hints, sesiuni lungi, captcha oprit"
+help = """
+Citește din core_config_data setările care slăbesc securitatea magazinului și raportează doar pe cele aflate în starea periculoasă. Contează pentru că fiecare dintre ele deschide o breșă concretă: debug pe plăți scrie datele tranzacțiilor în loguri, form key oprit permite CSRF pe admin, admin pe HTTP expune sesiunile în clar, template hints scurge structura temei, sesiunile admin lungi țin autentificarea validă prea mult, iar captcha oprit lasă loc de brute-force. Fiecare linie are forma MARCAJ: path = value [scope/scope_id], deci vezi exact ce setare și pe ce scope e problema. Marcajele high (ALERT_DEBUG_PLATI, ALERT_FORMKEY, ALERT_ADMIN_HTTP) cer intervenție imediată; marcajele medium (ALERT_HINTS, ALERT_SESSION_LUNGA, ALERT_CAPTCHA_OFF) sunt de corectat, dar nu dau acces direct atacatorului. După orice modificare rulează bin/magento cache:flush ca schimbarea să prindă.
+"""
+
+[[rule]]
+pattern = "ALERT_DEBUG_PAYMENTS|ALERT_FORMKEY|ALERT_ADMIN_HTTP"
+title = "Setare de securitate gravă: debug pe plăți, form key oprit sau admin pe HTTP"
+remediation = "Debugul pe plăți (ex. Braintree) scrie datele tranzacțiilor în loguri: oprește-l imediat (value=0) și curăță logurile cu date de plată. Form key oprit permite CSRF pe admin: repornește-l. Admin pe HTTP expune sesiunile: forțează HTTPS (web/secure/use_in_adminhtml=1). Butonul «Aplică recomandat» de pe rând scrie valoarea din coloana Recomandat și golește cache-ul de configurare (pentru durata sesiunii admin: 14400 = 4 ore)."
+header = "Tip | Setare | Valoare | Scope | Scope ID | Recomandat"
+fix_label = "Aplică recomandat"
+
+[[rule]]
+pattern = "ALERT_HINTS|ALERT_SESSION_LONG|ALERT_CAPTCHA_OFF"
+title = "Setare riscantă: template hints pe storefront, sesiuni admin lungi sau captcha oprit"
+remediation = "Oprește template hints pe storefront (scurge structura internă a temei), coboară admin/security/session_lifetime sub 86400 și reactivează captcha pe admin. Butonul «Aplică recomandat» de pe rând scrie valoarea din coloana Recomandat și golește cache-ul de configurare (pentru durata sesiunii admin: 14400 = 4 ore)."
+header = "Tip | Setare | Valoare | Scope | Scope ID | Recomandat"
+fix_label = "Aplică recomandat"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"ALERT_DEBUG_PAYMENTS" = "ALERT_DEBUG_PLATI"
+"ALERT_SESSION_LONG" = "ALERT_SESSION_LUNGA"

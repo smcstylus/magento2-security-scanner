@@ -1,0 +1,63 @@
+# SMCstylus M2 Scaner – scan module admin-sessions.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "admin-sessions"
+version = "2.0.0"
+icon = "login"
+name = "Admin sessions"
+description = "Shows the administrator sessions: who is logged in now, which sessions stayed open and the history; you can close them from here"
+category = "database"
+kind = "traces"
+help = """
+Reads the admin_user_session table and shows every administrator session: the user, the IP, when it started and when it was last active.
+It matters because an open admin session is a valid access to the panel that no longer goes through the password: a stolen session (copied cookie) or one that never expires is an open door.
+How to read the result: ACTIVE_NOW = a session with activity within the expiry interval (admin/security/session_lifetime) — someone is working in the admin right now; check the IP and the user. OPEN_IDLE = a session that was never logged out but has had no activity for longer than the expiry interval. CLOSED = history (logged out or replaced by a new login).
+The «Log out» button on a row closes the session in Magento (status 3 — logged out manually): on the next request the user is thrown out of the admin. Careful: if you close your own session, you are logged out too. «Clear history» deletes the rows of sessions that are already closed.
+"""
+
+sql = """
+SELECT CONCAT_WS(' | ',
+  IF(s.status = 1 AND s.updated_at > NOW() - INTERVAL (
+       SELECT IFNULL(MAX(CAST(value AS UNSIGNED)), 900) FROM {{prefix}}core_config_data
+       WHERE path = 'admin/security/session_lifetime' AND scope = 'default') SECOND,
+     'ACTIVE_NOW', IF(s.status = 1, 'OPEN_IDLE', 'CLOSED')),
+  s.id, IFNULL(u.username, '?'), IFNULL(s.ip, '-'), s.created_at, s.updated_at)
+FROM {{prefix}}admin_user_session s
+LEFT JOIN {{prefix}}admin_user u ON u.user_id = s.user_id
+ORDER BY s.updated_at DESC
+"""
+
+[[rule]]
+when = "regex"
+pattern = "ACTIVE_NOW"
+severity = "info"
+title = "Administrators logged in now"
+header = "Status | ID | User | IP | Started | Last activity"
+fix = "SQL: UPDATE {{prefix}}admin_user_session SET status = 3 WHERE id = '{cell:1}'"
+fix_label = "Log out"
+remediation = "The sessions with recent activity. If you do not recognise the user or the IP (check the IP in IP Scanner), press «Log out» on the row, then change the account's password and check 2FA. If you close your own session, you are logged out too."
+
+[[rule]]
+when = "regex"
+pattern = "OPEN_IDLE"
+severity = "low"
+title = "Sessions left open, with no activity"
+header = "Status | ID | User | IP | Started | Last activity"
+fix = "SQL: UPDATE {{prefix}}admin_user_session SET status = 3 WHERE id = '{cell:1}'"
+fix_label = "Log out"
+remediation = "Sessions that were never logged out but have had no activity for longer than the expiry interval. They are usually abandoned (window closed without logging out); if the expiry interval is very long, they stay valid for a long time. Close them with «Log out» (or «Fix all») and keep admin/security/session_lifetime to a few hours at most."
+
+[[rule]]
+when = "regex"
+pattern = "CLOSED"
+severity = "info"
+title = "History of closed sessions"
+header = "Status | ID | User | IP | Started | Last activity"
+fix = "SQL: DELETE FROM {{prefix}}admin_user_session WHERE status <> 1"
+fix_label = "Clear history"
+max_evidence = 30
+remediation = "The sessions that are already closed (logged out or replaced by a new login). They are useful as history — who logged in, from where and when. «Clear history» deletes them; active sessions are not touched."

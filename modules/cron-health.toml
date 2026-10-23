@@ -1,0 +1,34 @@
+# SMCstylus M2 Scaner – scan module cron-health.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "cron-health"
+version = "1.0.0"
+icon = "timer"
+name = "Magento cron health"
+description = "Checks whether the Magento cron has had a successful run in the last 2 hours"
+category = "database"
+kind = "change"
+help = """
+The module looks in the cron_schedule table and checks whether there is a run with status 'success' in the last 2 hours.
+It matters because in Magento the cron keeps reindexing, mail sending, sitemap generation, session cleanup and much more alive; when the cron dies, everything stops silently, with no visible error in the store.
+How to read the result: ALERT_CRON_DEAD (high) appears when there is no successful run in the last 2 hours (or ever) and means the background processes are stopped — check the crontab and the logs. If the cron is healthy, the module raises no alert.
+"""
+
+sql = """
+SELECT IF(MAX(finished_at) IS NULL OR MAX(finished_at) < DATE_SUB(NOW(), INTERVAL 2 HOUR),
+  CONCAT('ALERT_CRON_DEAD: last successful run ', IFNULL(MAX(finished_at),'NEVER')),
+  CONCAT('ok: last run ', MAX(finished_at)))
+FROM {{prefix}}cron_schedule
+WHERE status='success'
+"""
+
+[[rule]]
+when = "regex"
+pattern = "ALERT_CRON_DEAD"
+severity = "high"
+title = "The Magento cron is no longer running"
+remediation = "A dead cron can go unnoticed for months, while indexing, mails, everything stays stopped. Check crontab -l (does the entry for bin/magento cron:run exist? was it deleted or replaced?), then run php bin/magento cron:run manually from the Magento root and read var/log/ (cron.log, system.log, exception.log) for the cause."

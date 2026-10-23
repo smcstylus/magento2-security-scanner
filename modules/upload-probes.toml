@@ -1,0 +1,165 @@
+# SMCstylus M2 Scaner – scan module upload-probes.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "upload-probes"
+version = "2.1.0"
+icon = "radar"
+name = "Attack probes in access logs"
+description = "Shows the IPs that probed the upload endpoint, CosmicSting or the Magento version in the last 3 days; you can block them from here"
+category = "web"
+kind = "traces"
+timeout_secs = 300
+help = """
+Searches the Apache access logs of the last 3 days ({{domlogs}} and ~/access-logs) for the requests that match the three attack patterns seen in practice: requests to the upload endpoint customer/address_file/upload, CosmicSting probes (CVE-2024-34102, recognized by styles[ / styles%5B / template_styles in the URL) and GET /magento_version probes. Only the request line (method + URL) is checked, not the referer.
+It matters because the logs show whether somebody is already actively trying these attacks against {{site_name}} and, above all, from which IPs — not just whether you are theoretically vulnerable.
+How to read it: every row is an IP that probed a given attack type, with the number of requests and the time of the first and the last request, sorted by count, highest first (at most 30 IPs per type). PROBE_UPLOAD (critical) is the real compromise vector; PROBE_COSMICSTING (high) indicates attempts to read env.php; PROBE_VERSION (low) is ordinary reconnaissance noise. The «summary» rows give the totals per type, and PROBED_ROUTE (info) shows, per type, the route fragment that can be blocked and whether it is already blocked in .htaccess.
+The server's own IPs (hostname -I, 127.0.0.1, ::1) are left out of the table; if the summary shows many requests coming from them, a proxy (Varnish/nginx) sits in front of Apache and the logs do not hold the attacker's real IP — see the real-ip module.
+The «Block IP» button on a row adds the IP to the block list that the app manages in .htaccess. Attackers change IPs often, so blocking is a stop-gap; «Block route» on the PROBED_ROUTE rows stops the attack type for every IP. Still, the real fix is to keep the endpoints closed and the Magento version up to date.
+If no row appears (an “ok:” message), no probes were found in the 3-day window; “NOTE: domlogs does not exist” means the log directory is not configured, so the scan could not check anything.
+"""
+
+[script]
+shell = '''
+# The Apache access logs. On cPanel the central directory (e.g. /etc/apache2/logs/
+# domlogs) is root:root 711 — the site account can traverse it but CANNOT
+# list it, so find finds nothing and we would falsely report "no logs". The
+# account's own logs are in ~/access-logs. We search both and, if a
+# directory exists but cannot be read, we say so explicitly — so we do not give a
+# false "ok" on exactly the module that counts attack traffic.
+SEEN=""; DIRS=""; BLOCKED=""
+for D in {{domlogs}} "$HOME/access-logs"; do
+  [ -d "$D" ] || continue
+  RP=$(readlink -f "$D" 2>/dev/null || echo "$D")
+  case " $SEEN " in *" $RP "*) continue ;; esac
+  SEEN="$SEEN $RP"
+  if [ -r "$D" ]; then DIRS="$DIRS $D"; else BLOCKED="$BLOCKED $D"; fi
+done
+if [ -z "$DIRS" ]; then
+  if [ -n "$BLOCKED" ]; then
+    echo "NOTE: log directory found but not readable:$BLOCKED — the scan could not see the access logs"
+  else
+    echo "NOTE: domlogs does not exist"
+  fi
+  exit 0
+fi
+# -L: ~/access-logs is a symlink to the real log directory; without -L,
+# find does not descend into a symlink given as the starting point and would find nothing.
+FILES=$(find -L $DIRS -maxdepth 1 -type f -mtime -3 ! -name "*.gz" 2>/dev/null)
+if [ -z "$FILES" ]; then
+  echo "ok: no recent logs"
+  exit 0
+fi
+# Are the probed routes already blocked? We look for the token in an uncommented
+# RewriteCond / RewriteRule line of the root .htaccess or of pub/.
+# ponytail: only checks that the token appears in a rewrite rule, not that
+# the rule answers 403 — enough as a signal, the real test is a request over the web.
+blk() {
+  for HF in "{{magento_root}}/.htaccess" "{{magento_root}}/pub/.htaccess"; do
+    [ -r "$HF" ] && grep -E '^[[:space:]]*Rewrite(Cond|Rule)' "$HF" | grep -qF "$1" && { echo yes; return; }
+  done
+  echo no
+}
+# The server's IPs: requests coming from them are not the attacker's (a proxy
+# in front of Apache, cron, local checks) and must not be blocked.
+OWN=" $(hostname -I 2>/dev/null) 127.0.0.1 ::1 "
+# Combined format: IP - - [day/Mon/year:hh:mm:ss +zone] "METHOD URL PROTO" ...
+# We match only the request line (field 2 between quotes), not the referer.
+# Output: MARKER | type | ip | requests | first | last, at most 30 IPs per type,
+# plus one PROBED_ROUTE | type | token | requests | blocked row per type.
+awk -F'"' -v own="$OWN" -v bu="$(blk customer/address_file/upload)" -v bc="$(blk template_styles)" -v bv="$(blk magento_version)" '
+BEGIN { split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", m, " ")
+        for (i = 1; i <= 12; i++) mon[m[i]] = sprintf("%02d", i) }
+{
+  r = $2; t = ""
+  if (r ~ /customer\/address_file\/upload/) t = "PROBE_UPLOAD"
+  else if (r ~ /styles%5[Bb]|styles\[|template_styles/) t = "PROBE_COSMICSTING"
+  else if (r ~ /^GET \/magento_version/) t = "PROBE_VERSION"
+  if (t == "") next
+  split($1, a, " "); ip = a[1]
+  if (index(own, " " ip " ")) { self++; next }
+  # the IP must be a whole, clean cell (IPv4/IPv6)
+  if (ip !~ /^[0-9A-Fa-f.:]+$/ || ip !~ /[.:]/) next
+  i = index($1, "["); ts = substr($1, i + 1, 20)
+  s = substr(ts, 8, 4) "-" mon[substr(ts, 4, 3)] "-" substr(ts, 1, 2) " " substr(ts, 13, 8)
+  k = t SUBSEP ip
+  n[k]++; tot[t]++
+  if (!(k in f) || s < f[k]) f[k] = s
+  if (s > l[k]) l[k] = s
+}
+END {
+  name["PROBE_UPLOAD"] = "address_file/upload"
+  name["PROBE_COSMICSTING"] = "CosmicSting"
+  name["PROBE_VERSION"] = "magento_version"
+  tok["PROBE_UPLOAD"] = "customer/address_file/upload"; blk["PROBE_UPLOAD"] = bu
+  tok["PROBE_COSMICSTING"] = "template_styles"; blk["PROBE_COSMICSTING"] = bc
+  tok["PROBE_VERSION"] = "magento_version"; blk["PROBE_VERSION"] = bv
+  for (k in n) { split(k, p, SUBSEP); ips[p[1]]++
+    printf "%s\t%d\t%s | %s | %s | %d | %s | %s\n", p[1], n[k], p[1], name[p[1]], p[2], n[k], f[k], l[k] }
+  for (t in tot) {
+    printf "ROUTE\t%d\tPROBED_ROUTE | %s | %s | %d | %s\n", tot[t], name[t], tok[t], tot[t], blk[t]
+    printf "~\t0\tsummary: %s %d requests from %d IPs\n", name[t], tot[t], ips[t]
+  }
+  if (self) printf "~\t0\tsummary: probe requests coming from the server\047s own IPs (excluded from the table): %d\n", self
+}' $FILES | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2nr | awk -F'\t' '++c[$1] <= 30 { print $3; any++ } END { if (!any) print "ok: no probes in the last 3 days" }'
+'''
+
+[[rule]]
+when = "regex"
+pattern = "PROBE_UPLOAD"
+severity = "critical"
+title = "IPs that sent requests to the unauthenticated upload endpoint"
+header = "Marker | Probe | IP | Requests | First request | Last request"
+fix = "BLOCKIP: {cell:2}"
+fix_label = "Block IP"
+max_evidence = 30
+remediation = "Requests to customer/address_file/upload are the real compromise vector: a 200 response means a file accepted by the server. Immediately check that the endpoint is blocked in .htaccess (the htaccess-guard module) and run the media-php and webshell-ioc modules to find the uploaded files. «Block IP» stops the IP on the row, but attackers change it often — it does not replace blocking the endpoint."
+
+[[rule]]
+when = "regex"
+pattern = "PROBE_COSMICSTING"
+severity = "high"
+title = "IPs that probed CVE-2024-34102 (CosmicSting)"
+header = "Marker | Probe | IP | Requests | First request | Last request"
+fix = "BLOCKIP: {cell:2}"
+fix_label = "Block IP"
+max_evidence = 30
+remediation = "Requests with styles[ / styles%5B / template_styles indicate CosmicSting exploitation attempts (XXE, reading env.php). Confirm that the Magento version has the patch (the magento-version module) and rotate the crypt key if there is any suspicion. «Block IP» stops the IP on the row; an IP with hundreds of requests is an automated scanner worth blocking."
+
+[[rule]]
+when = "regex"
+pattern = "PROBE_VERSION"
+severity = "low"
+title = "IPs that probed GET /magento_version"
+header = "Marker | Probe | IP | Requests | First request | Last request"
+fix = "BLOCKIP: {cell:2}"
+fix_label = "Block IP"
+max_evidence = 30
+remediation = "Automated scanners are identifying your Magento version. Ordinary reconnaissance noise, but confirm that the endpoint does not disclose a vulnerable version; you can block the magento_version route from .htaccess. Blocking each IP from here is rarely worth the effort."
+
+[[rule]]
+when = "regex"
+pattern = "PROBED_ROUTE |"
+severity = "info"
+title = "The probed routes and whether they are already blocked in .htaccess"
+header = "Marker | Type | Route (token) | Requests | Blocked"
+fix = "BLOCKROUTE: {cell:2}"
+fix_label = "Block route"
+max_evidence = 10
+remediation = """
+One row per probe type: the token in the third column is the exact fragment the route is blocked by, and «Blocked» shows whether the .htaccess in the root or in pub/ already has a rewrite rule (RewriteCond/RewriteRule) that contains the token. «Block route» adds a rule to the site's .htaccess that answers 403 to any request containing the fragment in its path or query — it stops the attack type for every IP, not only the ones seen. A fragment that is too generic would also hit legitimate pages; that is why only these exact fragments are offered.
+customer/address_file/upload: the anonymous endpoint used only by customer address attributes of type file/image (Stores > Attributes > Customer Address, with input type File or Image). If the store has no such attribute (the upload-validators module shows the pub/media/customer_address folder with «Used by» = nothing), blocking breaks nothing; if it has one, customers can no longer attach that file to an address — then leave the route open and protect it another way (upload validators, Magento patch).
+magento_version: the public /magento_version page, which only prints the Magento version; nothing in the store uses it, so blocking is always safe.
+template_styles: a parameter that only appears in CosmicSting (CVE-2024-34102) exploit requests; no legitimate storefront, admin, REST or GraphQL request uses it, so blocking is always safe. It does not cover the probes that only use styles[ / styles%5B; the real protection remains the Magento patch.
+Unblocking: the IP Scanner page only manages IPs; for a route, remove its line from the «# BEGIN SMC-M2-SCANNER ROUTE BLOCK» section of the site's .htaccess. After blocking, check with a web request that the route returns 403.
+"""
+
+[[rule]]
+when = "regex"
+pattern = "summary:|NOTE:"
+severity = "info"
+title = "Probe summary"
+remediation = "The total number of requests and of IPs for each probe type. If requests coming from the server's own IPs appear, a proxy (Varnish/nginx) sits in front of Apache and the logs do not hold the visitor's real IP: attackers behind the proxy cannot be identified or blocked by IP — run the real-ip module. A NOTE means the logs could not be read, so the absence of rows proves nothing."

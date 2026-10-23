@@ -1,0 +1,18 @@
+# SMCstylus M2 Scaner – scan module media-php.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "PHP în pub/media"
+description = "Caută fișiere executabile PHP (orice variantă de extensie) în pub/media, unde nu au ce căuta."
+help = """
+Scanează pub/media — directorul în care Magento ține imaginile de produs și fișierele încărcate de clienți — și caută orice fișier executabil PHP: .php, .phtml, .phar și variantele numerotate (.php5, .php7, .pht). pub/media e expus public și scris de uploadere, deci un fișier PHP ajuns acolo nu are explicație legitimă; e aproape întotdeauna un webshell lăsat de un atacator pe care îl poate apoi executa din browser.
+De aceea regula are severitate critical: fiecare linie din rezultat e calea completă a unui fișier găsit și trebuie tratată ca infecție — backup ca probă, apoi ștergere. Un rezultat gol înseamnă că nu există niciun PHP în pub/media, adică e curat.
+Căile tipice de abuz sunt subdirectoarele scrise de uploadere (custom_options/quote, customer_address). Fișierul pub/media/.htaccess ar trebui să blocheze și variantele numerotate php[0-9]*, nu doar .php.
+"""
+
+[[rule]]
+title = "Fișiere executabile PHP în pub/media"
+remediation = "Fă backup la fiecare fișier găsit (copiază-l în afara docroot-ului, cu altă extensie), apoi șterge-l — în pub/media nu are ce căuta niciun fișier PHP. Verifică apoi că pub/media/.htaccess conține un FilesMatch care blochează php[0-9]* (nu doar .php — variantele .php6/.php8 trec de filtrele vechi). Locurile tipice în care ajung webshell-urile sunt custom_options/quote și customer_address. Butonul «Repară» mută fiecare fișier în ~/smc-quarantine (în afara site-ului, cu extensia .quarantine), deci rămâne copia pentru analiză; dacă folderul e blocat 555, mutarea eșuează și trebuie deblocat temporar."

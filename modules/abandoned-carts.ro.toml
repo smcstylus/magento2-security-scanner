@@ -1,0 +1,60 @@
+# SMCstylus M2 Scaner – scan module abandoned-carts.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Coșuri abandonate"
+description = "Listeaza cosurile active cu produse, neconvertite in comanda, din ultimele 30 de zile si numara cosurile de vizitator create in masa de boti"
+help = """
+Listează coșurile active (tabela quote: is_active = 1, cu cel puțin un produs) care nu au devenit comandă, actualizate în ultimele 30 de zile dar nu în ultima oră (cele mai noi pot fi încă în lucru), cele mai recente primele, maxim 100. Pentru fiecare: clientul (numele sau «vizitator»), e-mailul, dacă e client cu cont sau vizitator, numărul de produse, totalul cu moneda, momentul ultimei actualizări și magazinul.
+Contează din două motive. Comercial: coșurile abandonate arată unde se pierd vânzările. De securitate: boții și scanerele creează prin REST (POST /rest/V1/guest-carts, fără autentificare) mii de coșuri de vizitator — de obicei goale, folosite ca punct de plecare pentru sondări (ex. CosmicSting prin estimate-shipping-methods) sau pentru testarea de carduri furate; tabela quote crește și încetinește checkout-ul.
+Cum se citește: COS_ABANDONAT (info) = un coș abandonat, cu acțiuni pe rând (dezactivare, ștergere sau adăugarea e-mailului în lista ta de boți); REZUMAT_COSURI (info) = totalurile pe tot magazinul: coșuri active, cu produse, abandonate în ultimele 30 de zile, de vizitator, de vizitator neactualizate de 30 de zile și de vizitator create în ultimele 24 de ore. Un număr mare de coșuri de vizitator create în 24 de ore, mult peste numărul de comenzi, e semnul unor boți.
+Lista ta de boți: sub tabel e un card cu e-mailurile pe care le-ai marcat tu ca boți (din meniul «Acțiuni» al unui coș sau scrise manual). Se păstrează local, e comună tuturor site-urilor, coșurile cu aceste e-mailuri apar ca «bot (lista ta)», iar «Șterge coșurile de bot» le șterge împreună cu cele .invalid.
+"""
+
+[[rule]]
+pattern = "ABANDONED_CART |"
+title = "Coșuri abandonate în ultimele 30 de zile"
+remediation = "Coșuri active cu produse care n-au devenit comandă. Pentru clienții cu cont, coșul îi așteaptă la următoarea autentificare — nu le șterge fără motiv, sunt vânzări care se pot recupera (e-mail de reamintire). Coșurile de vizitator abandonate nu mai pot fi recuperate de nimeni în afara browserului care le-a creat. Pe fiecare rând, meniul «Acțiuni» oferă: «Dezactivează coșul» (is_active = 0: coșul nu mai e folosit la checkout, rămâne în baza de date) «Șterge coșul» (șterge rândul din quote după ID; produsele și adresele coșului se șterg odată cu el) și «Adaugă e-mailul în lista de boți» (doar local: e-mailul intră în lista ta, iar coșurile lui vor fi șterse de «Șterge coșurile de bot»; apare doar pe rândurile cu e-mail). Înaintea fiecărei modificări rândul din quote se salvează și se poate restaura cu «Restaurează» — copia nu cuprinde însă produsele din coș, deci un coș șters revine gol. Magento curăță singur coșurile vechi prin cron, după Stores > Configuration > Sales > Checkout > Shopping Cart > Quote Lifetime (days); dacă tabela crește fără oprire, verifică întâi că cron-ul rulează (modulul cron-health)."
+header = "Tip | ID | Client | E-mail | Tip client | Etapă checkout | Produse | Total | Creat | Actualizat | IP | Store view"
+
+[[rule.action]]
+label = "Dezactivează coșul"
+
+[[rule.action]]
+label = "Șterge coșul"
+
+[[rule.action]]
+label = "Adaugă e-mailul în lista de boți"
+
+[[rule]]
+pattern = "CART_SUMMARY |"
+title = "Rezumatul coșurilor"
+remediation = "Totalurile coșurilor active din tot magazinul. Partea de securitate: boții creează în masă coșuri de vizitator prin REST (POST /rest/V1/guest-carts nu cere autentificare), de obicei goale, ca pas inițial pentru sondări și pentru testarea de carduri furate. Dacă «De vizitator, create în 24 h» e mult peste numărul de comenzi dintr-o zi, coșurile vin de la boți: caută IP-urile în access-loguri (cereri către guest-carts) și limitează sau blochează ruta (rate limiting în server/WAF), apoi curăță tabela. Magento șterge singur coșurile vechi prin cron, după Stores > Configuration > Sales > Checkout > Shopping Cart > Quote Lifetime (days, implicit 30) — dacă coloana «De vizitator, neactualizate de 30 de zile» e mare, cron-ul nu rulează sau durata e prea lungă (modulul cron-health). Butonul «Șterge coșurile de vizitator mai vechi de 30 de zile» șterge dintr-odată coșurile active de vizitator neactualizate de peste 30 de zile (inclusiv cele goale create de boți); coșurile clienților cu cont nu sunt atinse. Rândurile din quote se salvează înainte și se pot restaura cu «Restaurează», dar fără produsele din coș. «Șterge coșurile fără nume sau fără e-mail mai vechi de 1 oră» elimină coșurile de vizitator neatinse de o oră cărora le lipsește numele sau e-mailul (nici pe coș, nici în adrese): după o oră, un coș de vizitator e considerat valid doar dacă are și nume, și e-mail. Atenție: intră aici și coșurile în care vizitatorul a apucat să-și scrie doar e-mailul — ar fi putut primi un e-mail de reamintire. Coșurile clienților cu cont nu sunt atinse. «Șterge coșurile de bot» elimină coșurile cu e-mailurile din lista ta (cardul de sub tabelul de coșuri) și coșurile de vizitator cu e-mail pe un domeniu .invalid (ex. @example.invalid, @nx.invalid) — o terminație rezervată, care nu poate exista: sunt create de scripturi de atac (de exemplu sondări CosmicSting prin GraphQL, care își fac un coș ca să încerce checkout-ul). Un coș fără IP nu e neapărat bot: Magento salvează IP-ul coșului doar la anumiți pași, nu la creare."
+header = "Tip | Coșuri active | Cu produse | Abandonate (30 de zile) | De vizitator | De vizitator, neactualizate de 30 de zile | De vizitator, create în 24 h | Fără nume sau fără e-mail, peste 1 h | Bot (.invalid sau lista ta)"
+
+[[rule.action]]
+label = "Șterge coșurile de vizitator mai vechi de 30 de zile"
+
+[[rule.action]]
+label = "Șterge coșurile fără nume sau fără e-mail mai vechi de 1 oră"
+
+[[rule.action]]
+label = "Șterge coșurile de bot (.invalid și lista ta)"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"ABANDONED_CART" = "COS_ABANDONAT"
+"CART_SUMMARY" = "REZUMAT_COSURI"
+"| guest |" = "| vizitator |"
+"| customer with account |" = "| client cu cont |"
+" pcs)" = " buc)"
+"| payment chosen |" = "| plată aleasă |"
+"| shipping chosen |" = "| livrare aleasă |"
+"| address filled in |" = "| adresă completată |"
+"| e-mail entered |" = "| email introdus |"
+"| cart only |" = "| doar coș |"
+"| bot (invalid e-mail) |" = "| bot (e-mail invalid) |"
+"| bot (your list) |" = "| bot (lista ta) |"

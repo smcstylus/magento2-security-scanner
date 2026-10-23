@@ -1,0 +1,74 @@
+# SMCstylus M2 Scaner – scan module upload-probes.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Sondări de atac în access-loguri"
+description = "Arată IP-urile care au sondat în ultimele 3 zile endpointul de upload, CosmicSting sau versiunea Magento; le poți bloca de aici"
+help = """
+Caută în access-logurile Apache din ultimele 3 zile ({{domlogs}} și ~/access-logs) cererile care corespund celor trei tipare de atac văzute în practică: cereri către endpointul de upload customer/address_file/upload, sondări CosmicSting (CVE-2024-34102, recunoscute după styles[ / styles%5B / template_styles în URL) și sondări GET /magento_version. Se uită doar la linia cererii (metodă + URL), nu la referer.
+Contează pentru că logurile arată dacă cineva deja încearcă activ aceste atacuri împotriva {{site_name}} și, mai ales, de la ce IP-uri — nu doar dacă ești teoretic vulnerabil.
+Cum se citește: fiecare rând e un IP care a sondat un anumit tip de atac, cu numărul de cereri și momentul primei și ultimei cereri, ordonate descrescător după număr (maxim 30 de IP-uri pe tip). SONDA_UPLOAD (critical) e vectorul real de compromitere; SONDA_COSMICSTING (high) indică tentative de citire a env.php; SONDA_VERSIUNE (low) e zgomot obișnuit de recunoaștere. Rândul «rezumat» dă totalurile pe tip, iar RUTA_SONDATA (info) arată, pe tip, fragmentul de rută care poate fi blocat și dacă e deja blocat în .htaccess.
+IP-urile serverului (hostname -I, 127.0.0.1, ::1) nu apar în tabel; dacă rezumatul arată multe cereri venite de la ele, un proxy (Varnish/nginx) stă în fața Apache și logurile nu conțin IP-ul real al atacatorului — vezi modulul real-ip.
+Butonul «Blochează IP» de pe rând adaugă IP-ul în lista de blocare gestionată de aplicație în .htaccess. Atacatorii schimbă des IP-ul, deci blocarea e o măsură de moment; «Blochează ruta» de pe rândurile RUTA_SONDATA oprește tipul de atac pentru toate IP-urile. Totuși, remedierea reală e ca endpointurile să fie închise și versiunea Magento să fie la zi.
+Dacă nu apare niciun rând («ok:»), nu s-au găsit sondări în fereastra de 3 zile; «NOTE: domlogs inexistent» înseamnă că directorul de loguri nu e configurat, deci scanarea nu a putut verifica nimic.
+"""
+
+[[rule]]
+pattern = "PROBE_UPLOAD"
+title = "IP-uri care au trimis cereri către endpointul de upload neautentificat"
+remediation = "Cererile către customer/address_file/upload sunt vectorul real de compromitere: un răspuns 200 înseamnă un fișier acceptat de server. Verifică imediat blocarea endpointului în .htaccess (modulul htaccess-guard) și rulează modulele media-php și webshell-ioc ca să găsești fișierele urcate. «Blochează IP» oprește IP-ul de pe rând, dar atacatorii îl schimbă des — nu înlocuiește blocarea endpointului."
+header = "Marcaj | Sondă | IP | Cereri | Prima cerere | Ultima cerere"
+fix_label = "Blochează IP"
+
+[[rule]]
+pattern = "PROBE_COSMICSTING"
+title = "IP-uri care au sondat CVE-2024-34102 (CosmicSting)"
+remediation = "Cererile cu styles[ / styles%5B / template_styles indică încercări de exploatare CosmicSting (XXE, citirea env.php). Confirmă că versiunea Magento are patch-ul (modulul magento-version) și rotește crypt key-ul dacă există suspiciuni. «Blochează IP» oprește IP-ul de pe rând; un IP cu sute de cereri e un scaner automat care merită blocat."
+header = "Marcaj | Sondă | IP | Cereri | Prima cerere | Ultima cerere"
+fix_label = "Blochează IP"
+
+[[rule]]
+pattern = "PROBE_VERSION"
+title = "IP-uri care au sondat GET /magento_version"
+remediation = "Scanere automate îți identifică versiunea Magento. Zgomot obișnuit de recunoaștere, dar confirmă că endpointul nu divulgă o versiune vulnerabilă; poți bloca ruta magento_version din .htaccess. Blocarea fiecărui IP de aici rareori merită efortul."
+header = "Marcaj | Sondă | IP | Cereri | Prima cerere | Ultima cerere"
+fix_label = "Blochează IP"
+
+[[rule]]
+pattern = "PROBED_ROUTE |"
+title = "Rutele sondate și dacă sunt deja blocate în .htaccess"
+remediation = """
+Câte un rând pe tip de sondare: tokenul din coloana a treia e fragmentul exact după care se blochează ruta, iar «Blocată» arată dacă .htaccess-ul din rădăcină sau din pub/ are deja o regulă de rescriere (RewriteCond/RewriteRule) care conține tokenul. «Blochează ruta» adaugă în .htaccess-ul site-ului o regulă care răspunde 403 oricărei cereri care conține fragmentul în cale sau în query — oprește tipul de atac pentru toate IP-urile, nu doar pentru cele văzute. Un fragment prea general ar lovi și pagini legitime; de aceea se oferă doar aceste fragmente exacte.
+customer/address_file/upload: e endpointul anonim folosit doar de atributele de adresă ale clienților de tip fișier/imagine (Stores > Attributes > Customer Address, cu tipul File sau Image). Dacă magazinul nu are un astfel de atribut (modulul upload-validators arată folderul pub/media/customer_address cu «Folosit de» = nimic), blocarea nu strică nimic; dacă are, clienții nu mai pot atașa acel fișier la o adresă — atunci lasă ruta deschisă și protejeaz-o altfel (validatoare de upload, patch Magento).
+magento_version: e pagina publică /magento_version, care doar afișează versiunea Magento; nimic din magazin nu o folosește, deci blocarea e întotdeauna sigură.
+template_styles: e un parametru care apare doar în cererile de exploatare CosmicSting (CVE-2024-34102); nicio cerere legitimă din magazin, admin, REST sau GraphQL nu îl folosește, deci blocarea e întotdeauna sigură. Nu acoperă sondările care folosesc doar styles[ / styles%5B; protecția reală rămâne patch-ul Magento.
+Deblocare: pagina IP Scanner gestionează doar IP-urile; pentru o rută, șterge linia ei din secțiunea «# BEGIN SMC-M2-SCANNER ROUTE BLOCK» a fișierului .htaccess al site-ului. După blocare, verifică printr-o cerere web că ruta răspunde 403.
+"""
+header = "Marcaj | Tip | Rută (token) | Cereri | Blocată"
+fix_label = "Blochează ruta"
+
+[[rule]]
+pattern = "summary:|NOTE:"
+title = "Rezumatul sondărilor"
+remediation = "Totalul cererilor și al IP-urilor pe fiecare tip de sondare. Dacă apar cereri venite de la IP-urile serverului, un proxy (Varnish/nginx) stă în fața Apache și logurile nu au IP-ul real al vizitatorului: atacatorii din spatele proxy-ului nu pot fi identificați și nici blocați după IP — rulează modulul real-ip. Un NOTE înseamnă că logurile nu au putut fi citite, deci absența rândurilor nu dovedește nimic."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"PROBE_UPLOAD" = "SONDA_UPLOAD"
+"PROBE_COSMICSTING" = "SONDA_COSMICSTING"
+"PROBE_VERSION" = "SONDA_VERSIUNE"
+"PROBED_ROUTE" = "RUTA_SONDATA"
+"| yes" = "| da"
+"| no" = "| nu"
+"summary: probe requests coming from the server's own IPs (excluded from the table):" = "rezumat: cereri de sondare venite de la IP-urile serverului (excluse din tabel):"
+"summary: " = "rezumat: "
+" requests from " = " cereri de la "
+" IPs" = " IP-uri"
+"NOTE: log directory found but not readable:" = "NOTE: director de loguri gasit dar fara drept de citire:"
+" — the scan could not see the access logs" = " — scanarea nu a putut vedea access-logurile"
+"NOTE: domlogs does not exist" = "NOTE: domlogs inexistent"
+"ok: no recent logs" = "ok: fara loguri recente"
+"ok: no probes in the last 3 days" = "ok: fara sondari in ultimele 3 zile"

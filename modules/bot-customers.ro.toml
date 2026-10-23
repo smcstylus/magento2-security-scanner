@@ -1,0 +1,41 @@
+# SMCstylus M2 Scaner – scan module bot-customers.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Conturi de client create de boți"
+description = "Marcheaza conturile de client inregistrate de scanere si boti (domenii de breach-research, prefixe automate, conturi recente fara comanda)"
+help = """
+Caută în conturile de client semnături de înregistrare automată: adrese de la scanere de securitate și servicii de breach-research (breachresearch.io, leakix, shodan, censys, intrigue), prefixe folosite de boți (deep_, exp_, test_ urmate de un hash) și conturi create foarte recent care nu au nicio comandă.
+Contează pentru că o înregistrare deschisă pe care o găsește un scaner înseamnă că oricine o poate automatiza — pe un magazin real, boții umplu tabela de clienți și pot fi folosiți pentru testarea de endpointuri. Nu e neapărat o spargere, dar e un semn că o cale de înregistrare e expusă și, uneori, că un website vechi (închis) încă acceptă conturi.
+Cum se citește: BOT_SCANER (medium) = email de scaner/breach-research cunoscut, aproape sigur bot; BOT_PREFIX (low) = prefix automat + hash, probabil bot; info «conturi recente fără comandă» = context, nu neapărat rău. Verifică pe ce website au apărut: dacă e un magazin pe care îl crezi închis, cale de înregistrare rămasă deschisă.
+"""
+
+[[rule]]
+pattern = "BOT_SCANNER"
+title = "Conturi create de scanere de securitate / breach-research"
+remediation = "Aceste conturi au emailuri ale unor scanere cunoscute (ex. breachresearch.io) care creează conturi pe site-urile cu înregistrare deschisă, ca să le cataloghize. Nu sunt clienți reali — pot fi șterse. Dar prezența lor confirmă că o cale de înregistrare e accesibilă automat: verifică pe ce website au apărut. Dacă e un magazin pe care îl crezi închis: dezactivarea store view-urilor (is_active=0) oprește doar magazinul din browser, NU și API-ul — POST /rest/V1/customers (fără cod de magazin în URL) creează conturi pe store view-ul cu codul «default», chiar dacă e inactiv. Închide calea REST de înregistrare sau mută codul «default» pe un store view activ. Butonul «Șterge contul» de pe rând șterge contul (și rândul din grila de clienți din admin); adresele și datele legate se șterg odată cu el."
+header = "ID | Nume | E-mail | Website | Creat | Confirmat | IP"
+fix_label = "Șterge contul"
+
+[[rule]]
+pattern = "BOT_PREFIX"
+title = "Conturi cu nume generat automat (prefix + hash)"
+remediation = "Nume de forma deep_/exp_/test_ urmate de un hash sunt tipice conturilor create de boți. Confruntă-le cu activitatea reală (comenzi); dacă nu au niciuna și emailul nu e plauzibil, sunt de șters. Butonul «Șterge contul» de pe rând șterge contul (și rândul din grila de clienți din admin); adresele și datele legate se șterg odată cu el."
+header = "ID | Nume | E-mail | Website | Creat | Confirmat | IP"
+fix_label = "Șterge contul"
+
+[[rule]]
+pattern = "RECENT_NO_ORDER"
+title = "Conturi recente fără comandă"
+remediation = "Lista conturilor create în ultimele 30 de zile care n-au nicio comandă (id | nume | email | website | creat | confirmat | IP). Context, nu neapărat o problemă — oameni care s-au înregistrat și n-au cumpărat încă. Dar dacă vezi multe deodată, cu emailuri ciudate sau pe un website pe care îl crezi închis, e semn de înregistrare automată; confruntă cu BOT_SCANER și BOT_PREFIX."
+header = "ID | Nume | E-mail | Website | Creat | Confirmat | IP"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"BOT_SCANNER:" = "BOT_SCANER:"
+"RECENT_NO_ORDER:" = "RECENT_FARA_COMANDA:"
+"| YES | " = "| DA | "
+"| NO | " = "| NU | "

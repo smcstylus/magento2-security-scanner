@@ -1,0 +1,75 @@
+# SMCstylus M2 Scaner – scan module eav-html-content.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "eav-html-content"
+version = "1.0.0"
+icon = "code"
+name = "Stored content rendered as HTML"
+description = "The product and category attributes whose content is rendered as HTML in the store, and their values that contain code"
+category = "database"
+kind = "surface"
+timeout_secs = 180
+help = """
+Looks at the product and category attributes whose text content is rendered as HTML in the store and searches their values for code signatures: atob(, eval(, fromCharCode, document.write and scripts with an external source. It matters because a value rendered as HTML runs in the browser of every visitor who opens the page, so a compromised administrator can slip a skimmer in there that steals data without touching a single file. The critical marker IOC_EAV shows a product or category description that hit a signature (IOC_EAV: attribute / product|category id / store) — copy it as evidence and read it before deleting it. The info marker eav_html_allowed lists the attributes whose content reaches the page without filtering (the attack surface, the first thing to check after a suspected admin access), and the info row summary: says how many there are and how many have a visual editor. Beware of false positives: some legitimate widgets (the TrustedShops loader) look the same — the difference is the domain the script loads from and whether or not it hides its content.
+"""
+
+sql = """
+SELECT marker FROM (
+  SELECT CONCAT('IOC_EAV: ', a.attribute_code, ' / product ', v.entity_id, ' / store ', v.store_id) AS marker
+  FROM {{prefix}}catalog_product_entity_text v
+  JOIN {{prefix}}eav_attribute a ON a.attribute_id = v.attribute_id
+  WHERE v.value LIKE '%atob(%'
+     OR v.value LIKE '%eval(%'
+     OR v.value LIKE '%fromCharCode%'
+     OR v.value LIKE '%document.write%'
+     OR (v.value LIKE '%<script%' AND v.value LIKE '%src=%http%')
+  UNION ALL
+  SELECT CONCAT('IOC_EAV: ', a.attribute_code, ' / category ', v.entity_id, ' / store ', v.store_id)
+  FROM {{prefix}}catalog_category_entity_text v
+  JOIN {{prefix}}eav_attribute a ON a.attribute_id = v.attribute_id
+  WHERE v.value LIKE '%atob(%'
+     OR v.value LIKE '%eval(%'
+     OR v.value LIKE '%fromCharCode%'
+     OR v.value LIKE '%document.write%'
+     OR (v.value LIKE '%<script%' AND v.value LIKE '%src=%http%')
+  UNION ALL
+  SELECT CONCAT('eav_html_allowed: ', t.entity_type_code, ' . ', a.attribute_code,
+                IF(c.is_wysiwyg_enabled = 1, ' (visual editor)', ''))
+  FROM {{prefix}}eav_attribute a
+  JOIN {{prefix}}eav_entity_type t ON t.entity_type_id = a.entity_type_id
+  JOIN {{prefix}}catalog_eav_attribute c ON c.attribute_id = a.attribute_id
+  WHERE c.is_html_allowed_on_front = 1
+  UNION ALL
+  SELECT CONCAT('summary: ', COUNT(*), ' attributes rendered as HTML, of which ',
+                SUM(IF(c.is_wysiwyg_enabled = 1, 1, 0)), ' with the visual editor')
+  FROM {{prefix}}eav_attribute a
+  JOIN {{prefix}}catalog_eav_attribute c ON c.attribute_id = a.attribute_id
+  WHERE c.is_html_allowed_on_front = 1
+) q ORDER BY marker
+"""
+
+[[rule]]
+when = "regex"
+pattern = "IOC_EAV"
+severity = "critical"
+title = "Executable code in a product or category description"
+remediation = "These values are rendered as HTML in the store, so the code in them runs in the browser of every visitor who opens the page. Open each one in the admin and read the content before deleting it — copy it first, it is evidence. Beware of false positives: some legitimate widgets insert scripts (the TrustedShops loader looks exactly like this and is benign). The telling sign: a legitimate script loads from the known vendor's domain, a skimmer loads from a domain you do not recognize or hides its content through atob/fromCharCode."
+
+[[rule]]
+when = "regex"
+pattern = "eav_html_allowed"
+severity = "info"
+title = "Attributes whose content is rendered as HTML"
+remediation = "These are the places where saved content reaches the page without filtering, so where a compromised administrator account can insert code that runs for every visitor. Not a problem in itself — product descriptions need HTML — but it is the list you check first after any suspicion of unauthorized access to the admin."
+max_evidence = 25
+
+[[rule]]
+when = "regex"
+pattern = "summary:"
+severity = "info"
+title = "Size of the surface of content rendered as HTML"
+remediation = "The ones with a visual editor are the most relevant: whole blocks of content are saved there, so that is also where the most unwanted code fits."

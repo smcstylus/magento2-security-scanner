@@ -1,0 +1,42 @@
+# SMCstylus M2 Scaner – scan module admin-sessions.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Sesiuni admin"
+description = "Arată sesiunile de administrator: cine e logat acum, ce sesiuni au rămas deschise și istoricul; le poți închide de aici"
+help = """
+Citește tabela admin_user_session și arată fiecare sesiune de administrator: utilizatorul, IP-ul, când a început și când a fost ultima activitate.
+Contează pentru că o sesiune admin deschisă e un acces valabil în panou care nu mai trece prin parolă: o sesiune furată (cookie copiat) sau una care nu expiră niciodată e o ușă deschisă.
+Cum citești rezultatul: ACTIV_ACUM = sesiune cu activitate în intervalul de expirare (admin/security/session_lifetime) — cineva lucrează chiar acum în admin; verifică IP-ul și utilizatorul. DESCHISA = sesiune nedelogată, dar fără activitate de mai mult timp decât intervalul de expirare. INCHISA = istoric (delogate sau înlocuite de o autentificare nouă).
+Butonul «Delogează» de pe rând închide sesiunea în Magento (status 3 — delogat manual): la următoarea cerere utilizatorul e scos din admin. Atenție: dacă îți închizi propria sesiune, ești delogat și tu. «Golește istoricul» șterge rândurile sesiunilor deja închise.
+"""
+
+[[rule]]
+pattern = "ACTIVE_NOW"
+title = "Administratori logați acum"
+remediation = "Sesiunile cu activitate recentă. Dacă nu recunoști utilizatorul sau IP-ul (verifică IP-ul în IP Scanner), apasă «Delogează» pe rând, apoi schimbă parola contului și verifică 2FA. Dacă îți închizi propria sesiune, ești delogat și tu."
+header = "Stare | ID | Utilizator | IP | Început | Ultima activitate"
+fix_label = "Delogează"
+
+[[rule]]
+pattern = "OPEN_IDLE"
+title = "Sesiuni rămase deschise, fără activitate"
+remediation = "Sesiuni care n-au fost delogate, dar n-au mai avut activitate de mai mult timp decât intervalul de expirare. De regulă sunt abandonate (fereastră închisă fără logout); dacă intervalul de expirare e foarte mare, rămân valabile mult timp. Închide-le cu «Delogează» (sau «Repară tot») și păstrează admin/security/session_lifetime la câteva ore cel mult."
+header = "Stare | ID | Utilizator | IP | Început | Ultima activitate"
+fix_label = "Delogează"
+
+[[rule]]
+pattern = "CLOSED"
+title = "Istoricul sesiunilor închise"
+remediation = "Sesiunile deja închise (delogate sau înlocuite de o autentificare nouă). Sunt utile ca istoric — cine s-a logat, de unde și când. «Golește istoricul» le șterge; sesiunile active nu sunt atinse."
+header = "Stare | ID | Utilizator | IP | Început | Ultima activitate"
+fix_label = "Golește istoricul"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"ACTIVE_NOW" = "ACTIV_ACUM"
+"OPEN_IDLE" = "DESCHISA"
+"CLOSED" = "INCHISA"

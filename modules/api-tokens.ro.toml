@@ -1,0 +1,30 @@
+# SMCstylus M2 Scaner – scan module api-tokens.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Integrări și tokenuri API"
+description = "Listeaza tokenurile OAuth si consumatorii lor; marcheaza tokenurile de acces inca active"
+help = """
+Listează tokenurile OAuth din oauth_token împreună cu consumatorul (integrarea) căruia îi aparțin și scoate în evidență tokenurile de acces încă active. Contează pentru că un token de integrare are adesea drepturi mari — resetare 2FA, impersonare de clienți, citire comenzi — iar un token activ pe care nu-l mai revendică niciun sistem e o ușă din spate care rămâne deschisă la nesfârșit. Marcajul medium TOKEN_ACTIV semnalează fiecare token de tip access nerevocat: fiecare trebuie atribuit unei integrări cunoscute, altfel se revocă. Rândul info dă lista completă (entity_id|consumer|tip|stare|creat|admin_id|customer_id), ca să verifici cine folosește fiecare integrare, de când și cu ce drepturi.
+"""
+
+[[rule]]
+pattern = "TOKEN_ACTIVE"
+title = "Fiecare token activ trebuie atribuit unui sistem cunoscut"
+remediation = "Un caz frecvent este un token activ care nu aparține nimănui, dar are drept de resetare 2FA plus impersonare clienți. Revocă tot ce nu e atribuibil unui sistem cunoscut; pentru ce rămâne, taie drepturile rolului integrării la minimul efectiv folosit. Butonul «Revocă» de pe rând marchează tokenul ca revocat (revoked = 1); integrarea care îl folosea primește 401 până i se emite unul nou."
+header = "ID | Consumer | Tip | Stare | Creat | Admin ID | Client ID"
+fix_label = "Revocă"
+
+[[rule]]
+title = "Lista completă a tokenurilor OAuth"
+remediation = "Parcurge lista (entity_id|consumer|tip|stare|creat|admin_id|customer_id) și verifică fiecare integrare: cine o folosește, de când și cu ce drepturi."
+header = "ID | Consumer | Tip | Stare | Creat | Admin ID | Client ID"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"(no consumer)" = "(fara consumer)"
+"revoked/temporary" = "revocat/temporar"
+"TOKEN_ACTIVE" = "TOKEN_ACTIV"

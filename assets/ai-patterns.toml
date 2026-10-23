@@ -1,0 +1,325 @@
+# SMCstylus M2 Scaner – AI pattern catalog.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+# The AI pattern catalog (spec §3.2). Can be overridden/extended from
+# ~/.config/smc-m2-scanner/ai-patterns.toml (same format; the same `id` replaces,
+# a new `id` is added).
+#
+# Fields: id, provider, tier (sure|review|info), regex (the `regex` crate, no look-around),
+# clean (remove|remove_with_space|strip_utm_param|markdown_bold|markdown_heading|
+# remove_sentence|none), label (English), label_ro (Romanian translation), optional only_langs / except_langs.
+#
+# The prefilter picks the candidates in SQL and MUST be a necessary condition for the regex:
+#   prefilter     = ASCII literals  -> LIKE '%…%' on bytes
+#   prefilter_hex = UTF-8 sequences in uppercase hex -> LIKE CONCAT('%', UNHEX('…'), '%')
+# A *_ci collation is assumed (case-insensitive LIKE), as in Magento.
+
+# ---------- Sure AI ----------
+
+[[pattern]]
+id = "chatgpt-contentreference"
+provider = "ChatGPT"
+tier = "sure"
+regex = '''(?::contentReference)?\[oaicite:\d+\](?:\{index=\d+\})?'''
+clean = "remove_with_space"
+prefilter = ["oaicite"]
+label = "ChatGPT – citation"
+label_ro = "ChatGPT – citare"
+
+[[pattern]]
+id = "chatgpt-oai-citation"
+provider = "ChatGPT"
+tier = "sure"
+regex = '''\[oai_citation:[^\]]*\]\([^)]*\)|oai_citation_attribution'''
+clean = "remove_with_space"
+prefilter = ["oai_citation"]
+label = "ChatGPT – sourced citation"
+label_ro = "ChatGPT – citare cu sursă"
+
+# New format: U+E200 … U+E201 (private use area), with U+E202 as separator.
+[[pattern]]
+id = "chatgpt-cite-pua"
+provider = "ChatGPT"
+tier = "sure"
+regex = '''\x{E200}[^\x{E200}\x{E201}]{0,200}\x{E201}'''
+clean = "remove_with_space"
+prefilter_hex = ["EE8880"]
+label = "ChatGPT – new-style citation"
+label_ro = "ChatGPT – citare nouă"
+
+# Stray characters U+E200–U+E2FF (UTF-8: EE 88 80 … EE 8B BF -> the 2-byte prefixes).
+# SQL note: the prefixes are partial bytes, compared as bytes (BINARY).
+# Review, not "Sure": icon fonts use the private area too, and
+# "Clean all" would delete the glyphs. The whole citation (above) stays "Sure".
+[[pattern]]
+id = "chatgpt-pua-stray"
+provider = "ChatGPT"
+tier = "review"
+regex = '''[\x{E200}-\x{E2FF}]'''
+clean = "remove"
+prefilter_hex = ["EE88", "EE89", "EE8A", "EE8B"]
+label = "ChatGPT – stray citation character"
+label_ro = "ChatGPT – caracter de citare rămas"
+
+[[pattern]]
+id = "chatgpt-dagger"
+provider = "ChatGPT"
+tier = "sure"
+regex = '''\x{3010}[^\x{3010}\x{3011}\x{2020}]{0,100}\x{2020}[^\x{3010}\x{3011}]{0,100}\x{3011}'''
+clean = "remove_with_space"
+prefilter_hex = ["E38090"]
+label = "ChatGPT – dagger citation"
+label_ro = "ChatGPT – citare cu pumnal"
+
+[[pattern]]
+id = "utm-ai-source"
+provider = "ChatGPT"
+tier = "sure"
+# Separator: `?`, `&`, `&amp;`, `&#38;`/`&#038;` (HTML-escaped hrefs from CMS/PageBuilder).
+# The value must end at `&`, `#`, a quote, `<`, a space or the end of the text; without
+# lookahead, the terminator is part of the match (max. 1 character, not of the parameter).
+# The "param" span (named group) = exactly `utm_source=value`, without separator and terminator:
+# the cleaner uses it to remove only the parameter (+ one separator) and keep the rest.
+regex = '''(?i)(?:[?&]|&amp;|&#0?38;)(?P<param>utm_source=(?:chatgpt\.com|openai|perplexity(?:\.ai)?|copilot\.com|gemini|claude\.ai))(?:[&#"'<\s]|$)'''
+clean = "strip_utm_param"
+prefilter = ["utm_source="]
+label = "AI tracking parameter"
+label_ro = "Parametru de urmărire AI"
+
+[[pattern]]
+id = "gemini-cite"
+provider = "Gemini"
+tier = "sure"
+regex = '''\[cite: ?\d+(?:, ?\d+)*\]'''
+clean = "remove_with_space"
+prefilter = ["[cite:"]
+label = "Gemini – citation"
+label_ro = "Gemini – citare"
+
+[[pattern]]
+id = "gemini-cite-marker"
+provider = "Gemini"
+tier = "sure"
+regex = '''\[cite_(?:start|end)\]'''
+clean = "remove_with_space"
+prefilter = ["[cite_"]
+label = "Gemini – citation marker"
+label_ro = "Gemini – marcaj de citare"
+
+[[pattern]]
+id = "deepseek-citation"
+provider = "DeepSeek"
+tier = "sure"
+regex = '''\[citation:\d+\]'''
+clean = "remove_with_space"
+prefilter = ["[citation:"]
+label = "DeepSeek – citation"
+label_ro = "DeepSeek – citare"
+
+[[pattern]]
+id = "grok-render"
+provider = "Grok"
+tier = "sure"
+regex = '''(?s)<grok:render\b.*?</grok:render>'''
+clean = "remove_with_space"
+prefilter = ["grok:render"]
+label = "Grok – render block"
+label_ro = "Grok – bloc de randare"
+
+[[pattern]]
+id = "grok-ref"
+provider = "Grok"
+tier = "sure"
+regex = '''\[(?:web|post):\d+\]'''
+clean = "remove_with_space"
+prefilter = ["[web:", "[post:"]
+label = "Grok – reference"
+label_ro = "Grok – referință"
+
+[[pattern]]
+id = "perplexity-caret"
+provider = "Perplexity"
+tier = "sure"
+regex = '''\[\^\d+\^\]'''
+clean = "remove_with_space"
+prefilter = ["[^"]
+label = "Perplexity/Copilot – reference"
+label_ro = "Perplexity/Copilot – referință"
+
+# ---------- To review ----------
+
+# A bare "oaicite" (mangled marker, without `[oaicite:N]`): it cannot be removed safely without knowing
+# where the remainder ends -> review only, no automatic cleaning. The complete forms
+# (`oaicite:N]`) are caught by `chatgpt-contentreference` (Sure).
+[[pattern]]
+id = "chatgpt-oaicite-bare"
+provider = "ChatGPT"
+tier = "review"
+regex = '''(?i)oaicite(?:[^:]|:[^\d]|:$|$)'''
+clean = "none"
+prefilter = ["oaicite"]
+label = "ChatGPT – mangled “oaicite” marker"
+label_ro = "ChatGPT – marcaj „oaicite” mutilat"
+
+# `[1][2]` glued right after a word; numbered lists ("1. Pose [1]") have a space
+# before and do not match. It includes the letter before the bracket -> no automatic cleaning.
+[[pattern]]
+id = "numeric-ref"
+provider = "Perplexity"
+tier = "review"
+regex = '''\p{L}\[\d{1,2}\](?:\[\d{1,2}\])*'''
+clean = "none"
+prefilter = ["[0", "[1", "[2", "[3", "[4", "[5", "[6", "[7", "[8", "[9"]
+label = "Perplexity/Copilot – attached numeric reference"
+label_ro = "Perplexity/Copilot – referință numerică lipită"
+
+[[pattern]]
+id = "phrase-en"
+provider = "chatbot"
+tier = "review"
+regex = '''(?i)as an ai language model|certainly! here|i hope this helps|feel free to (?:adjust|modify|customi[sz]e)'''
+clean = "remove_sentence"
+prefilter = ["as an ai language model", "certainly! here", "i hope this helps", "feel free to"]
+label = "Chatbot phrase (EN)"
+label_ro = "Frază de chatbot (EN)"
+
+[[pattern]]
+id = "phrase-ro"
+provider = "chatbot"
+tier = "review"
+regex = '''(?i)sigur! iată|iată o descriere|sper că te ajută'''
+clean = "remove_sentence"
+prefilter = ["sigur! i", "o descriere", "te aju"]
+label = "Chatbot phrase (RO)"
+label_ro = "Frază de chatbot (RO)"
+
+[[pattern]]
+id = "phrase-fr"
+provider = "chatbot"
+tier = "review"
+regex = '''(?i)bien sûr\s?! voici|n['’]hésitez pas à'''
+clean = "remove_sentence"
+prefilter = ["bien s", "sitez pas"]
+label = "Chatbot phrase (FR)"
+label_ro = "Frază de chatbot (FR)"
+
+[[pattern]]
+id = "phrase-de"
+provider = "chatbot"
+tier = "review"
+regex = '''(?i)gerne! hier ist'''
+clean = "remove_sentence"
+prefilter = ["gerne!"]
+label = "Chatbot phrase (DE)"
+label_ro = "Frază de chatbot (DE)"
+
+[[pattern]]
+id = "phrase-it"
+provider = "chatbot"
+tier = "review"
+regex = '''(?i)certo! ecco'''
+clean = "remove_sentence"
+prefilter = ["certo!"]
+label = "Chatbot phrase (IT)"
+label_ro = "Frază de chatbot (IT)"
+
+[[pattern]]
+id = "markdown-bold"
+provider = "Markdown"
+tier = "review"
+regex = '''\*\*[^*\n]+\*\*'''
+clean = "markdown_bold"
+prefilter = ["**"]
+label = "Leftover Markdown – **bold**"
+label_ro = "Markdown rămas – **îngroșat**"
+
+[[pattern]]
+id = "markdown-heading"
+provider = "Markdown"
+tier = "review"
+regex = '''(?m)(?:^|>)[ \t]*#{1,6}[ \t]+\S'''
+clean = "markdown_heading"
+prefilter = ["# "]
+label = "Leftover Markdown – ## heading"
+label_ro = "Markdown rămas – ## titlu"
+
+[[pattern]]
+id = "markdown-list"
+provider = "Markdown"
+tier = "review"
+regex = '''(?m)(?:^|>)[ \t]*[-*][ \t]+\S'''
+clean = "none"
+prefilter = ["- ", "* "]
+label = "Leftover Markdown – list"
+label_ro = "Markdown rămas – listă"
+
+# ZWSP, ZWNJ, ZWJ, WORD JOINER, BOM.
+[[pattern]]
+id = "invisible-chars"
+provider = "invisible"
+tier = "review"
+regex = '''[\x{200B}-\x{200D}\x{2060}\x{FEFF}]'''
+clean = "remove"
+prefilter_hex = ["E2808B", "E2808C", "E2808D", "E281A0", "EFBBBF"]
+label = "Invisible characters"
+label_ro = "Caractere invizibile"
+
+# The soft hyphen is correct typography in FR -> not reported there.
+[[pattern]]
+id = "soft-hyphen"
+provider = "invisible"
+tier = "review"
+regex = '''\x{00AD}'''
+clean = "remove"
+prefilter_hex = ["C2AD"]
+except_langs = ["fr"]
+label = "Soft hyphen (U+00AD)"
+label_ro = "Cratimă moale (U+00AD)"
+
+# The narrow no-break space is correct French typography -> excluded on FR.
+[[pattern]]
+id = "narrow-nbsp"
+provider = "invisible"
+tier = "review"
+regex = '''\x{202F}'''
+clean = "remove"
+prefilter_hex = ["E280AF"]
+except_langs = ["fr"]
+label = "Narrow no-break space (U+202F)"
+label_ro = "Spațiu fin nedespărțitor (U+202F)"
+
+[[pattern]]
+id = "placeholder"
+provider = "placeholder"
+tier = "review"
+regex = '''\[(?:Insert|Your|Votre|Ihr\w*|Nume produs)\b[^\]]*\]'''
+clean = "none"
+prefilter = ["[Insert", "[Your", "[Votre", "[Ihr", "[Nume produs"]
+label = "Leftover placeholder"
+label_ro = "Placeholder rămas"
+
+# ---------- Info (report only) ----------
+
+[[pattern]]
+id = "lorem-ipsum"
+provider = "demo"
+tier = "info"
+regex = '''(?i)lorem ipsum'''
+clean = "none"
+prefilter = ["lorem ipsum"]
+label = "Demo content – Lorem ipsum"
+label_ro = "Conținut demo – Lorem ipsum"
+
+[[pattern]]
+id = "demo-porto"
+provider = "demo"
+tier = "info"
+regex = '''Helen Smith,? \d+ \w+ ago'''
+clean = "none"
+prefilter = ["Helen Smith"]
+label = "Demo content – Porto"
+label_ro = "Conținut demo – Porto"

@@ -1,0 +1,37 @@
+# SMCstylus M2 Scaner – scan module eav-html-content.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Continut stocat randat ca HTML"
+description = "Atributele de produs si categorie al caror continut se randeaza ca HTML in magazin, si valorile lor care contin cod"
+help = """
+Se uită la atributele de produs și de categorie al căror conținut text se randează ca HTML în magazin și caută în valorile lor semnături de cod: atob(, eval(, fromCharCode, document.write și scripturi cu sursă externă. Contează pentru că o valoare randată ca HTML rulează în browserul fiecărui vizitator care deschide pagina, deci un administrator compromis poate strecura acolo un skimmer care fură date fără să atingă niciun fișier. Marcajul critical IOC_EAV arată o descriere de produs sau categorie care a nimerit o semnătură (IOC_EAV: atribut / produs|categorie id / store) — copiaz-o ca dovadă și citește-o înainte de a o șterge. Marcajul info eav_html_permis listează atributele al căror conținut ajunge în pagină fără filtrare (suprafața de atac, de verificat prima după o suspiciune de acces în admin), iar rândul info rezumat: spune câte sunt și câte au editor vizual. Atenție la fals-pozitive: unele widgeturi legitime (încărcătorul TrustedShops) arată la fel — deosebirea e domeniul de pe care încarcă scriptul și dacă își ascunde sau nu conținutul.
+"""
+
+[[rule]]
+pattern = "IOC_EAV"
+title = "Cod executabil în descrierea unui produs sau a unei categorii"
+remediation = "Aceste valori se randează ca HTML în magazin, deci codul din ele rulează în browserul fiecărui vizitator care deschide pagina. Deschide fiecare în admin și citește conținutul înainte de a-l șterge — copiază-l întâi, e dovadă. Atenție la fals-pozitive: unele widgeturi legitime inserează scripturi (încărcătorul TrustedShops arată exact așa și este benign). Semnul care deosebește: un script legitim încarcă de pe domeniul furnizorului cunoscut, un skimmer încarcă de pe un domeniu pe care nu-l recunoști sau își ascunde conținutul prin atob/fromCharCode."
+
+[[rule]]
+pattern = "eav_html_allowed"
+title = "Atribute al căror conținut se randează ca HTML"
+remediation = "Acestea sunt locurile în care conținutul salvat ajunge în pagină fără filtrare, deci unde un cont de administrator compromis poate insera cod care rulează la fiecare vizitator. Nu e o problemă în sine — descrierile de produs au nevoie de HTML — dar e lista pe care o verifici prima după orice suspiciune de acces neautorizat în admin."
+
+[[rule]]
+pattern = "summary:"
+title = "Dimensiunea suprafeței de conținut randat ca HTML"
+remediation = "Cele cu editor vizual sunt cele mai relevante: acolo se salvează blocuri întregi de conținut, deci acolo încape și cel mai mult cod nedorit."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+" / product " = " / produs "
+" / category " = " / categorie "
+"eav_html_allowed:" = "eav_html_permis:"
+" (visual editor)" = " (editor vizual)"
+"summary: " = "rezumat: "
+" attributes rendered as HTML, of which " = " atribute randate ca HTML, din care "
+" with the visual editor" = " cu editor vizual"

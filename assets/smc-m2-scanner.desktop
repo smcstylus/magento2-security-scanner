@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SMCstylus M2 Scaner
+Comment=Magento 2 security audit over SSH, with an AI assistant
+Comment[ro]=Audit de securitate Magento 2 prin SSH, cu asistent AI
+Exec=SMCstylus-m2-scaner
+Icon=smc-m2-scanner
+Terminal=false
+Categories=Development;Security;
+StartupWMClass=smc-m2-scanner
+Keywords=magento;security;securitate;scanner;webshell;audit;

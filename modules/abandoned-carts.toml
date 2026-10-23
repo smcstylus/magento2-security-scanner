@@ -1,0 +1,101 @@
+# SMCstylus M2 Scaner – scan module abandoned-carts.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "abandoned-carts"
+version = "1.3.1"
+icon = "database"
+name = "Abandoned carts"
+description = "Lists the active carts with products, not converted into an order, from the last 30 days and counts the guest carts created in bulk by bots"
+category = "database"
+kind = "traces"
+help = """
+Lists the active carts (the quote table: is_active = 1, with at least one product) that did not become an order, updated in the last 30 days but not in the last hour (the newest ones may still be in progress), newest first, at most 100. For each one: the customer (the name or “guest”), the e-mail, whether it is a customer with an account or a guest, the number of products, the total with its currency, the time of the last update and the store.
+It matters for two reasons. Commercial: abandoned carts show where sales are lost. Security: bots and scanners create thousands of guest carts over REST (POST /rest/V1/guest-carts, no authentication) — usually empty, used as a starting point for probes (e.g. CosmicSting through estimate-shipping-methods) or for testing stolen cards; the quote table grows and slows checkout down.
+How to read it: ABANDONED_CART (info) = an abandoned cart, with per-row actions (deactivate, delete or add the e-mail to your bot list); CART_SUMMARY (info) = the totals for the whole store: active carts, carts with products, abandoned in the last 30 days, guest carts, guest carts not updated for 30 days and guest carts created in the last 24 hours. A large number of guest carts created in 24 hours, far above the number of orders, is a sign of bots.
+Your bot list: under the table there is a card with the e-mails you marked as bots yourself (from a cart's «Actions» menu or typed in). It is kept locally and shared by all sites; carts with these e-mails show up as “bot (your list)”, and «Delete bot carts» deletes them together with the .invalid ones.
+"""
+
+sql = """
+SELECT line FROM (
+(SELECT 0 AS grp, q.updated_at AS ord, CONCAT_WS(' | ', 'ABANDONED_CART', q.entity_id,
+  IFNULL(NULLIF(REPLACE(REPLACE(REPLACE(COALESCE(NULLIF(TRIM(CONCAT(IFNULL(c.firstname, ''), ' ', IFNULL(c.lastname, ''))), ''), NULLIF(TRIM(CONCAT(IFNULL(q.customer_firstname, ''), ' ', IFNULL(q.customer_lastname, ''))), ''), NULLIF(TRIM(CONCAT(IFNULL((SELECT a.firstname FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'billing' LIMIT 1), ''), ' ', IFNULL((SELECT a.lastname FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'billing' LIMIT 1), ''))), ''), NULLIF(TRIM(CONCAT(IFNULL((SELECT a.firstname FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'shipping' LIMIT 1), ''), ' ', IFNULL((SELECT a.lastname FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'shipping' LIMIT 1), ''))), '')), '|', '/'), CHAR(10), ' '), CHAR(13), ' '), ''), '-'),
+  IFNULL(REPLACE(REPLACE(REPLACE(COALESCE(NULLIF(c.email, ''), NULLIF(q.customer_email, ''), NULLIF((SELECT a.email FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'billing' LIMIT 1), ''), NULLIF((SELECT a.email FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'shipping' LIMIT 1), '')), '|', '/'), CHAR(10), ' '), CHAR(13), ' '), '-'),
+  IF(q.customer_email LIKE '%.invalid', 'bot (invalid e-mail)',
+    IF(q.customer_email IN ({{bot_emails}}) OR c.email IN ({{bot_emails}}) OR EXISTS (SELECT 1 FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.email IN ({{bot_emails}})), 'bot (your list)',
+      IF(q.customer_id IS NULL, 'guest', 'customer with account'))),
+  CASE
+    WHEN (SELECT p.method FROM {{prefix}}quote_payment p WHERE p.quote_id = q.entity_id AND p.method IS NOT NULL AND p.method <> '' LIMIT 1) IS NOT NULL THEN 'payment chosen'
+    WHEN NULLIF((SELECT a.shipping_method FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'shipping' LIMIT 1), '') IS NOT NULL THEN 'shipping chosen'
+    WHEN NULLIF((SELECT a.postcode FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'shipping' LIMIT 1), '') IS NOT NULL OR NULLIF((SELECT a.postcode FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'billing' LIMIT 1), '') IS NOT NULL THEN 'address filled in'
+    WHEN COALESCE(NULLIF(c.email, ''), NULLIF(q.customer_email, ''), NULLIF((SELECT a.email FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'billing' LIMIT 1), ''), NULLIF((SELECT a.email FROM {{prefix}}quote_address a WHERE a.quote_id = q.entity_id AND a.address_type = 'shipping' LIMIT 1), '')) IS NOT NULL THEN 'e-mail entered'
+    ELSE 'cart only'
+  END,
+  CONCAT(IFNULL(q.items_count, 0), ' (', ROUND(IFNULL(q.items_qty, 0)), ' pcs)'),
+  CONCAT(FORMAT(IFNULL(q.grand_total, 0), 2), ' ', IFNULL(NULLIF(REPLACE(REPLACE(REPLACE(q.quote_currency_code, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), ''), '-')),
+  q.created_at, q.updated_at,
+  IFNULL(NULLIF(REPLACE(REPLACE(REPLACE(q.remote_ip, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), ''), '-'),
+  IFNULL(CONCAT(REPLACE(REPLACE(REPLACE(w.name, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), ' / ', REPLACE(REPLACE(REPLACE(s.name, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), ' (', s.code, ')'), CONCAT('store ', q.store_id))) AS line
+FROM {{prefix}}quote q
+LEFT JOIN {{prefix}}customer_entity c ON c.entity_id = q.customer_id
+LEFT JOIN {{prefix}}store s ON s.store_id = q.store_id
+LEFT JOIN {{prefix}}store_website w ON w.website_id = s.website_id
+WHERE q.is_active = 1 AND q.items_count > 0
+  AND q.updated_at > NOW() - INTERVAL 30 DAY AND q.updated_at < NOW() - INTERVAL 1 HOUR
+ORDER BY q.updated_at DESC, q.entity_id DESC
+LIMIT {{limit}})
+UNION ALL
+(SELECT 1, NULL, CONCAT_WS(' | ', 'CART_SUMMARY',
+  COUNT(*), IFNULL(SUM(items_count > 0), 0),
+  IFNULL(SUM(items_count > 0 AND updated_at > NOW() - INTERVAL 30 DAY AND updated_at < NOW() - INTERVAL 1 HOUR), 0), IFNULL(SUM(customer_id IS NULL), 0),
+  IFNULL(SUM(customer_id IS NULL AND updated_at < NOW() - INTERVAL 30 DAY), 0),
+  IFNULL(SUM(customer_id IS NULL AND created_at > NOW() - INTERVAL 1 DAY), 0),
+  IFNULL(SUM(customer_id IS NULL AND updated_at < NOW() - INTERVAL 1 HOUR AND NOT ((TRIM(IFNULL(customer_email, '')) <> '' OR EXISTS (SELECT 1 FROM {{prefix}}quote_address a WHERE a.quote_id = {{prefix}}quote.entity_id AND TRIM(IFNULL(a.email, '')) <> '')) AND (TRIM(CONCAT(IFNULL(customer_firstname, ''), IFNULL(customer_lastname, ''))) <> '' OR EXISTS (SELECT 1 FROM {{prefix}}quote_address a WHERE a.quote_id = {{prefix}}quote.entity_id AND TRIM(CONCAT(IFNULL(a.firstname, ''), IFNULL(a.lastname, ''))) <> '')))), 0),
+  IFNULL(SUM(customer_email LIKE '%.invalid' OR customer_email IN ({{bot_emails}}) OR EXISTS (SELECT 1 FROM {{prefix}}quote_address a WHERE a.quote_id = {{prefix}}quote.entity_id AND a.email IN ({{bot_emails}}))), 0))
+FROM {{prefix}}quote WHERE is_active = 1)
+) x ORDER BY grp, ord DESC;
+"""
+
+[[rule]]
+when = "regex"
+pattern = "ABANDONED_CART |"
+severity = "info"
+title = "Carts abandoned in the last 30 days"
+header = "Type | ID | Customer | E-mail | Customer type | Checkout stage | Products | Total | Created | Updated | IP | Store view"
+max_evidence = 100000
+remediation = "Active carts with products that did not become an order. For customers with an account, the cart waits for them at their next login — do not delete them without a reason, they are sales that can be recovered (reminder e-mail). Abandoned guest carts cannot be recovered by anyone except the browser that created them. On every row, the «Actions» menu offers: «Deactivate cart» (is_active = 0: the cart is no longer used at checkout, it stays in the database) «Delete cart» (deletes the quote row by ID; the cart's products and addresses are deleted with it) and «Add the e-mail to the bot list» (local only: the e-mail goes into your list, and its carts will be deleted by «Delete bot carts»; shown only on rows with an e-mail). Before every change the quote row is saved and can be restored with «Restore» — but the copy does not include the cart's products, so a deleted cart comes back empty. Magento cleans old carts by itself through cron, according to Stores > Configuration > Sales > Checkout > Shopping Cart > Quote Lifetime (days); if the table keeps growing, first check that cron runs (the cron-health module)."
+
+[[rule.action]]
+label = "Deactivate cart"
+fix = "SQL: UPDATE {{prefix}}quote SET is_active = 0 WHERE entity_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Delete cart"
+fix = "SQL: DELETE FROM {{prefix}}quote WHERE entity_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Add the e-mail to the bot list"
+fix = "BOTEMAIL: {cell:3}"
+
+[[rule]]
+when = "regex"
+pattern = "CART_SUMMARY |"
+severity = "info"
+title = "Cart summary"
+header = "Type | Active carts | With products | Abandoned (30 days) | Guest | Guest, not updated for 30 days | Guest, created in 24 h | Missing name or e-mail, over 1 h | Bot (.invalid or your list)"
+remediation = "The totals of the active carts in the whole store. The security side: bots create guest carts in bulk over REST (POST /rest/V1/guest-carts requires no authentication), usually empty, as a first step for probes and for testing stolen cards. If «Guest, created in 24 h» is far above the number of orders in a day, the carts come from bots: look for the IPs in the access logs (requests to guest-carts) and rate-limit or block the route (rate limiting in the server/WAF), then clean the table. Magento deletes old carts by itself through cron, according to Stores > Configuration > Sales > Checkout > Shopping Cart > Quote Lifetime (days, 30 by default) — if the «Guest, not updated for 30 days» column is large, cron is not running or the lifetime is too long (the cron-health module). The «Delete guest carts older than 30 days» button deletes at once the active guest carts not updated for more than 30 days (including the empty ones created by bots); the carts of customers with an account are not touched. The quote rows are saved first and can be restored with «Restore», but without the cart's products. «Delete carts missing a name or an e-mail older than 1 hour» removes the guest carts not touched for an hour that lack a name or an e-mail (neither on the cart nor in the addresses): after an hour, a guest cart counts as valid only if it has both a name and an e-mail. Note: this includes carts where the visitor only got as far as typing an e-mail — they could have received a reminder e-mail. Carts of customers with an account are not touched. «Delete bot carts» removes the carts with the e-mails in your list (the card under the carts table) and the guest carts with an e-mail on a .invalid domain (e.g. @example.invalid, @nx.invalid) — a reserved ending that cannot exist: they are created by attack scripts (for example CosmicSting probes over GraphQL that create a cart to try the checkout). A cart without an IP is not necessarily a bot: Magento stores the cart IP only at certain steps, not when the cart is created."
+
+[[rule.action]]
+label = "Delete guest carts older than 30 days"
+fix = "SQL: DELETE FROM {{prefix}}quote WHERE customer_id IS NULL AND is_active = 1 AND updated_at < NOW() - INTERVAL 30 DAY"
+
+[[rule.action]]
+label = "Delete carts missing a name or an e-mail older than 1 hour"
+fix = "SQL: DELETE FROM {{prefix}}quote WHERE is_active = 1 AND updated_at < NOW() - INTERVAL 1 HOUR AND customer_id IS NULL AND NOT ((TRIM(IFNULL(customer_email, '')) <> '' OR EXISTS (SELECT 1 FROM {{prefix}}quote_address a WHERE a.quote_id = {{prefix}}quote.entity_id AND TRIM(IFNULL(a.email, '')) <> '')) AND (TRIM(CONCAT(IFNULL(customer_firstname, ''), IFNULL(customer_lastname, ''))) <> '' OR EXISTS (SELECT 1 FROM {{prefix}}quote_address a WHERE a.quote_id = {{prefix}}quote.entity_id AND TRIM(CONCAT(IFNULL(a.firstname, ''), IFNULL(a.lastname, ''))) <> '')))"
+
+[[rule.action]]
+label = "Delete bot carts (.invalid and your list)"
+fix = "SQL: DELETE FROM {{prefix}}quote WHERE is_active = 1 AND ((customer_id IS NULL AND customer_email LIKE '%.invalid') OR customer_email IN ({{bot_emails}}) OR EXISTS (SELECT 1 FROM {{prefix}}quote_address a WHERE a.quote_id = {{prefix}}quote.entity_id AND a.email IN ({{bot_emails}})))"

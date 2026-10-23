@@ -1,0 +1,66 @@
+# SMCstylus M2 Scaner – scan module config-flags.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "config-flags"
+version = "1.1.0"
+icon = "settings"
+name = "Risky configuration settings"
+description = "Looks in core_config_data for settings that weaken security: payment debug, form key off, admin over HTTP, hints, long sessions, captcha off"
+category = "database"
+kind = "surface"
+help = """
+Reads from core_config_data the settings that weaken the store's security and reports only the ones that are in the dangerous state. It matters because each of them opens a concrete breach: payment debug writes transaction data to logs, form key off allows CSRF on the admin, admin over HTTP exposes sessions in clear text, template hints leak the theme structure, long admin sessions keep the authentication valid for too long, and captcha off leaves room for brute-force. Each line has the form MARKER: path = value [scope/scope_id], so you see exactly which setting and on which scope the problem is. The high markers (ALERT_DEBUG_PAYMENTS, ALERT_FORMKEY, ALERT_ADMIN_HTTP) require immediate intervention; the medium markers (ALERT_HINTS, ALERT_SESSION_LONG, ALERT_CAPTCHA_OFF) should be corrected, but do not give the attacker direct access. After any change run bin/magento cache:flush so the change takes effect.
+"""
+
+sql = """
+SELECT CONCAT_WS(' | ',
+  CASE path
+    WHEN 'payment/braintree/debug' THEN 'ALERT_DEBUG_PAYMENTS'
+    WHEN 'dev/debug/template_hints_storefront' THEN 'ALERT_HINTS'
+    WHEN 'admin/security/use_form_key' THEN 'ALERT_FORMKEY'
+    WHEN 'admin/security/session_lifetime' THEN 'ALERT_SESSION_LONG'
+    WHEN 'admin/captcha/enable' THEN 'ALERT_CAPTCHA_OFF'
+    WHEN 'web/secure/use_in_adminhtml' THEN 'ALERT_ADMIN_HTTP'
+  END,
+  path, REPLACE(REPLACE(REPLACE(IFNULL(value, 'NULL'), '|', '/'), CHAR(10), ' '), CHAR(13), ' '), scope, scope_id,
+  CASE path
+    WHEN 'admin/security/use_form_key' THEN '1'
+    WHEN 'admin/captcha/enable' THEN '1'
+    WHEN 'web/secure/use_in_adminhtml' THEN '1'
+    WHEN 'admin/security/session_lifetime' THEN '14400'
+    ELSE '0'
+  END)
+FROM {{prefix}}core_config_data
+WHERE (path = 'payment/braintree/debug' AND value = '1')
+   OR (path = 'dev/debug/template_hints_storefront' AND value = '1')
+   OR (path = 'admin/security/use_form_key' AND value = '0')
+   OR (path = 'admin/security/session_lifetime' AND CAST(value AS UNSIGNED) > 86400)
+   OR (path = 'admin/captcha/enable' AND value = '0')
+   OR (path = 'web/secure/use_in_adminhtml' AND value = '0')
+"""
+
+[[rule]]
+when = "regex"
+pattern = "ALERT_DEBUG_PAYMENTS|ALERT_FORMKEY|ALERT_ADMIN_HTTP"
+header = "Type | Setting | Value | Scope | Scope ID | Recommended"
+fix = """SQL: UPDATE {{prefix}}core_config_data SET value = '{cell:5}' WHERE path = '{cell:1}' AND scope = '{cell:3}' AND scope_id = '{cell:4}'
+{{php_bin}} {{magento_root}}/bin/magento cache:clean config"""
+fix_label = "Apply recommended"
+severity = "high"
+title = "Serious security setting: payment debug, form key off or admin over HTTP"
+remediation = "Payment debug (e.g. Braintree) writes transaction data to logs: turn it off immediately (value=0) and clean the logs that contain payment data. Form key off allows CSRF on the admin: turn it back on. Admin over HTTP exposes sessions: force HTTPS (web/secure/use_in_adminhtml=1). The «Apply recommended» button on a row writes the value from the Recommended column and cleans the config cache (for the admin session lifetime: 14400 = 4 hours)."
+
+[[rule]]
+when = "regex"
+pattern = "ALERT_HINTS|ALERT_SESSION_LONG|ALERT_CAPTCHA_OFF"
+header = "Type | Setting | Value | Scope | Scope ID | Recommended"
+fix = """SQL: UPDATE {{prefix}}core_config_data SET value = '{cell:5}' WHERE path = '{cell:1}' AND scope = '{cell:3}' AND scope_id = '{cell:4}'
+{{php_bin}} {{magento_root}}/bin/magento cache:clean config"""
+fix_label = "Apply recommended"
+severity = "medium"
+title = "Risky setting: template hints on storefront, long admin sessions or captcha off"
+remediation = "Turn off template hints on the storefront (they leak the theme's internal structure), lower admin/security/session_lifetime below 86400 and re-enable captcha on the admin. The «Apply recommended» button on a row writes the value from the Recommended column and cleans the config cache (for the admin session lifetime: 14400 = 4 hours)."

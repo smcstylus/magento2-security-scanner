@@ -1,0 +1,23 @@
+# SMCstylus M2 Scaner – scan module recent-php.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "PHP modificat recent"
+description = "Listează fișierele PHP modificate în ultimele 14 zile în cod (pub/app/lib, fără static și media) și separat în vendor."
+help = """
+Listează fișierele PHP modificate în ultimele 14 zile, pe două categorii: codul propriu (pub, app, lib — fără pub/static și pub/media) și separat vendor. Un fișier PHP cu dată de modificare recentă într-un loc în care nu a avut loc niciun deploy e semnul clasic al unei modificări neautorizate.
+vendor/ nu se atinge între deploy-uri, așa că orice intrare marcată VENDOR_RECENT e ridicată ca severitate high și trebuie confruntată imediat cu pachetul original din composer. Liniile fără marker sunt doar informative (severity info, maxim 40 păstrate): le compari manual cu deploy-urile cunoscute, iar ce nu corespunde unui deploy documentat se investighează fișier cu fișier.
+Limita de citit: un atacator care falsifică mtime-ul (îl pune în trecut) NU apare aici — pentru fișierele cu dată falsificată există scanarea vendor-integrity, care compară amprente sha256, nu date.
+"""
+
+[[rule]]
+pattern = "VENDOR_RECENT"
+title = "Fișiere PHP din vendor modificate recent"
+remediation = "vendor/ nu se modifică între deploy-uri — orice fișier PHP cu mtime recent acolo e suspect de infecție și se confruntă imediat cu pachetul original (composer). ATENȚIE: un mtime FALSIFICAT (atacatorii mută adesea mtime-ul fișierelor core infectate cu ani în urmă) NU apare aici — pentru asta există scanarea vendor-integrity."
+
+[[rule]]
+title = "Fișiere PHP modificate în ultimele 14 zile — confruntă cu deploy-urile cunoscute"
+remediation = "Compară fiecare fișier din listă cu datele deploy-urilor cunoscute. Orice modificare care nu corespunde unui deploy documentat se investighează fișier cu fișier."

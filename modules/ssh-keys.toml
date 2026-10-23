@@ -1,0 +1,73 @@
+# SMCstylus M2 Scaner – scan module ssh-keys.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "ssh-keys"
+version = "1.0.0"
+icon = "key"
+name = "Authorized SSH keys"
+description = "Inventories the keys in ~/.ssh/authorized_keys: fingerprint, weak RSA keys and keys without an owner label."
+category = "server"
+kind = "surface"
+help = """
+Inventories the keys in the account's ~/.ssh/authorized_keys and computes the fingerprint of each one with ssh-keygen. Every key in there grants full shell access to the account without a password, so an unknown key, or one belonging to somebody who has left, is a permanent back door — exactly the kind of access an attacker leaves behind after getting in.
+UNLABELED_KEY (medium) marks the keys you cannot attribute to anyone: no comment of their own (the last field of the key) AND no “#name” line above them in the file. A key with a real comment (e.g. “name@computer”) counts as labeled and does not show up here. WEAK_KEY (low) marks RSA keys under 3072 bits, below the threshold recommended today.
+The KEY line lists every authorized key (info) so you can match it against the person who claims it. Confirm each key with its owner; anything nobody recognizes gets removed from authorized_keys.
+"""
+
+[script]
+shell = '''
+AK="$HOME/.ssh/authorized_keys"
+[ -f "$AK" ] || exit 0
+TMP=$(mktemp)
+prev_comment=0
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in
+    '') continue ;;
+    '#'*) prev_comment=1; continue ;;
+  esac
+  printf '%s\n' "$line" > "$TMP"
+  out=$(ssh-keygen -lf "$TMP" 2>/dev/null)
+  if [ -n "$out" ]; then
+    echo "KEY: $out"
+    case "$out" in
+      *'(RSA)'*)
+        bits=$(echo "$out" | awk '{print $1}')
+        if [ "$bits" -lt 3072 ] 2>/dev/null; then
+          echo "WEAK_KEY: $out"
+        fi
+        ;;
+    esac
+    # A key is „labelled" if it has either a «#» line above it or its
+    # own comment (the last field in ssh-keygen; absent = „no comment").
+    if [ "$prev_comment" -eq 0 ] && echo "$out" | grep -q "no comment"; then
+      echo "UNLABELED_KEY: $out"
+    fi
+  fi
+  prev_comment=0
+done < "$AK"
+rm -f "$TMP"
+'''
+
+[[rule]]
+when = "regex"
+pattern = "UNLABELED_KEY"
+severity = "medium"
+title = "SSH keys without an owner label"
+remediation = "A key with no owner written down (neither a comment of its own nor a “#name” line above it in authorized_keys) cannot be attributed to anyone — exactly the kind of key an attacker leaves behind, or a forgotten key from a previous vendor. Confirm with whoever claims it; if nobody does, remove it. When you put it back, add a label to it."
+
+[[rule]]
+when = "regex"
+pattern = "WEAK_KEY"
+severity = "low"
+title = "RSA keys under 3072 bits"
+remediation = "RSA keys under 3072 bits are below the currently recommended threshold. Ask the owner for a new key (Ed25519 or RSA 4096) and remove the old one."
+
+[[rule]]
+when = "nonempty"
+severity = "info"
+title = "Check every key manually"
+remediation = "The complete list of keys authorized on the account. Confirm with each person that they recognize their key; anything not recognized gets removed."

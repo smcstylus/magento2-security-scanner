@@ -1,0 +1,36 @@
+# SMCstylus M2 Scaner – scan module media-php.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "media-php"
+version = "1.1.0"
+icon = "bug"
+name = "PHP in pub/media"
+description = "Looks for executable PHP files (any extension variant) in pub/media, where they have no business being."
+category = "filesystem"
+kind = "traces"
+help = """
+Scans pub/media — the directory where Magento keeps product images and customer uploads — and looks for any executable PHP file: .php, .phtml, .phar and the numbered variants (.php5, .php7, .pht). pub/media is publicly exposed and written by uploaders, so a PHP file that lands there has no legitimate explanation; it is almost always a webshell left behind by an attacker, who can then run it from the browser.
+That is why the rule has critical severity: every line in the result is the full path of a file that was found and must be treated as an infection — back it up as evidence, then delete it. An empty result means there is no PHP in pub/media, i.e. it is clean.
+The typical abuse paths are the subdirectories written by uploaders (custom_options/quote, customer_address). The pub/media/.htaccess file should also block the numbered variants php[0-9]*, not just .php.
+"""
+
+[script]
+shell = '''
+# -print0 + tr: a newline in a file/folder name becomes «?», so it cannot
+# forge a „line" with another path (the Fix button works on lines).
+find {{magento_root}}/pub/media -type f \( -name '*.php*' -o -name '*.pht*' -o -name '*.phtml*' -o -name '*.phar' \) -print0 2>/dev/null | tr '\n\0' '?\n'
+'''
+
+[[rule]]
+when = "nonempty"
+severity = "critical"
+# Quarantine, not deletion: the file leaves the docroot with a non-executable extension
+# and can be analysed or restored.
+fix = 'f={path}; case "$f" in *.php*|*.pht*|*.phtml*|*.phar) ;; *) echo "refused: not a PHP file: $f" >&2; exit 1 ;; esac; [ -f "$f" ] && [ ! -L "$f" ] || { echo "refused: not a regular file: $f" >&2; exit 1; }; Q="$HOME/smc-quarantine"; mkdir -p "$Q" && chmod 700 "$Q" && mv -n "$f" "$Q/$(date +%Y%m%d-%H%M%S)-$(basename "$f").quarantine" && echo "-> $Q"'
+fix_scope = "pub/media"
+title = "Executable PHP files in pub/media"
+remediation = "Back up every file found (copy it outside the docroot, with a different extension), then delete it — no PHP file has any business being in pub/media. Then check that pub/media/.htaccess contains a FilesMatch that blocks php[0-9]* (not just .php — the .php6/.php8 variants get past older filters). The typical places where webshells land are custom_options/quote and customer_address. The «Fix» button moves each file to ~/smc-quarantine (outside the site, with a .quarantine extension), so a copy stays for analysis; if the folder is locked to 555, the move fails and it has to be unlocked temporarily."

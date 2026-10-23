@@ -1,0 +1,174 @@
+# SMCstylus M2 Scaner – scan module admin-users.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "admin-users"
+version = "2.1.0"
+icon = "user-settings"
+name = "Administrator accounts"
+description = "Lists every admin account and flags the accounts with no password history (inserted directly into the DB) and the recently created ones"
+category = "database"
+kind = "surface"
+help = """
+Lists every account in admin_user and cross-checks it against the password history (admin_passwords) and the creation date. It matters because an attacker who has gained access to the database often creates an admin account through a direct INSERT, bypassing the application — and an account born that way has no row at all in admin_passwords. The critical marker SUSPECT_NO_PASSWORD_HISTORY is exactly that signature: an account with no password history, to be treated as foreign until you prove otherwise. The medium marker CREATED_RECENTLY shows the accounts that appeared in the last 30 days — not necessarily bad, but each one must be claimed by someone on the team. The info row lists every account in the format user_id|username|email|status|created|last_login|password_history|age, so you can go through them and disable the orphaned ones. The low marker ORPHANED_ROLE shows the role rows of accounts that no longer lead to an existing role (or belong to a deleted account); they can be deleted row by row, without touching the account.
+"""
+
+sql = """
+SELECT CONCAT_WS(' | ', 'ADMIN_ACCOUNT', u.user_id, REPLACE(REPLACE(REPLACE(u.username, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), REPLACE(REPLACE(REPLACE(u.email, '|', '/'), CHAR(10), ' '), CHAR(13), ' '),
+  IFNULL(REPLACE(REPLACE(REPLACE(g.role_name, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), '-'),
+  IF(u.is_active = 1, 'ACTIVE', 'inactive'), u.created, IFNULL(u.logdate, 'never'),
+  IF(p.user_id IS NULL, 'SUSPECT_NO_PASSWORD_HISTORY', 'has-history'),
+  IF(u.created > DATE_SUB(NOW(), INTERVAL 30 DAY), 'CREATED_RECENTLY', 'old'))
+FROM {{prefix}}admin_user u
+LEFT JOIN (SELECT DISTINCT user_id FROM {{prefix}}admin_passwords) p ON p.user_id = u.user_id
+LEFT JOIN (SELECT r.user_id, MIN(r.parent_id) AS parent_id
+  FROM {{prefix}}authorization_role r
+  JOIN {{prefix}}authorization_role rg ON rg.role_id = r.parent_id AND rg.role_type = 'G'
+  WHERE r.role_type = 'U' AND r.user_type = '2'
+  GROUP BY r.user_id) ur ON ur.user_id = u.user_id
+LEFT JOIN {{prefix}}authorization_role g ON g.role_id = ur.parent_id
+UNION ALL
+SELECT CONCAT_WS(' | ', 'ADMIN_ROLE', g.role_id, REPLACE(REPLACE(REPLACE(g.role_name, '|', '/'), CHAR(10), ' '), CHAR(13), ' '),
+  (SELECT COUNT(*) FROM {{prefix}}authorization_role x WHERE x.role_type = 'U' AND x.user_type = '2' AND x.parent_id = g.role_id))
+FROM {{prefix}}authorization_role g
+WHERE g.role_type = 'G'
+UNION ALL
+SELECT CONCAT_WS(' | ', 'ORPHANED_ROLE', r.role_id, r.user_id,
+  IFNULL(REPLACE(REPLACE(REPLACE(au.username, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), 'missing account'),
+  IFNULL(REPLACE(REPLACE(REPLACE(rg.role_name, '|', '/'), CHAR(10), ' '), CHAR(13), ' '), CONCAT(r.parent_id, ' missing role')))
+FROM {{prefix}}authorization_role r
+LEFT JOIN {{prefix}}admin_user au ON au.user_id = r.user_id
+LEFT JOIN {{prefix}}authorization_role rg ON rg.role_id = r.parent_id AND rg.role_type = 'G'
+WHERE r.role_type = 'U' AND r.user_type = '2' AND (rg.role_id IS NULL OR au.user_id IS NULL)
+"""
+
+[[rule]]
+when = "regex"
+pattern = "SUSPECT_NO_PASSWORD_HISTORY"
+severity = "critical"
+title = "Admin account with no password history — possibly inserted directly into the DB"
+header = "Type | ID | Username | E-mail | Role | Status | Created | Last login | Password history | Age"
+remediation = "This is the typical signature of a fake account, often with a name that imitates a legitimate one: an account created through a direct INSERT into the DB, with no row at all in admin_passwords. Confirm with the team whether the account is known; if it is foreign: disable it immediately (UPDATE admin_user SET is_active=0 WHERE user_id=...), then search the access logs for the moment the account was created. The «Deactivate» button on a row sets is_active = 0: the account can no longer log in but stays in the database (it can be reactivated from the admin). On every row, the «Actions» menu offers: Activate, Deactivate, Log out (closes the active sessions), Reset 2FA (the account sets up 2FA again at its next login), Change role (the ID from the roles table) and Delete account. Before every change the affected rows are saved, so it can be undone with «Restore»."
+
+[[rule.action]]
+label = "Activate"
+fix = "SQL: UPDATE {{prefix}}admin_user SET is_active = 1 WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Deactivate"
+fix = "SQL: UPDATE {{prefix}}admin_user SET is_active = 0 WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Log out"
+fix = "SQL: UPDATE {{prefix}}admin_user_session SET status = 3 WHERE user_id = '{cell:1}' AND status = 1"
+
+[[rule.action]]
+label = "Reset 2FA"
+fix = "SQL: DELETE FROM {{prefix}}tfa_user_config WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Change role"
+input = "ID of the new role (from the roles table)"
+input_kind = "number"
+fix = "SQL: UPDATE {{prefix}}authorization_role SET parent_id = '{input}' WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}' AND EXISTS (SELECT 1 FROM (SELECT role_id FROM {{prefix}}authorization_role WHERE role_id = '{input}' AND role_type = 'G') g)"
+
+[[rule.action]]
+label = "Delete account"
+fix = """SQL: DELETE FROM {{prefix}}authorization_role WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}'
+SQL: DELETE FROM {{prefix}}admin_user WHERE user_id = '{cell:1}'"""
+
+[[rule]]
+when = "regex"
+pattern = "CREATED_RECENTLY"
+severity = "medium"
+title = "Admin account created in the last 30 days"
+header = "Type | ID | Username | E-mail | Role | Status | Created | Last login | Password history | Age"
+remediation = "Confirm with the team who created the account and why. If nobody claims it, treat it as a suspicious account: disable it and search the access logs for the moment it was created. The «Deactivate» button on a row sets is_active = 0: the account can no longer log in but stays in the database (it can be reactivated from the admin). On every row, the «Actions» menu offers: Activate, Deactivate, Log out (closes the active sessions), Reset 2FA (the account sets up 2FA again at its next login), Change role (the ID from the roles table) and Delete account. Before every change the affected rows are saved, so it can be undone with «Restore»."
+
+[[rule.action]]
+label = "Activate"
+fix = "SQL: UPDATE {{prefix}}admin_user SET is_active = 1 WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Deactivate"
+fix = "SQL: UPDATE {{prefix}}admin_user SET is_active = 0 WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Log out"
+fix = "SQL: UPDATE {{prefix}}admin_user_session SET status = 3 WHERE user_id = '{cell:1}' AND status = 1"
+
+[[rule.action]]
+label = "Reset 2FA"
+fix = "SQL: DELETE FROM {{prefix}}tfa_user_config WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Change role"
+input = "ID of the new role (from the roles table)"
+input_kind = "number"
+fix = "SQL: UPDATE {{prefix}}authorization_role SET parent_id = '{input}' WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}' AND EXISTS (SELECT 1 FROM (SELECT role_id FROM {{prefix}}authorization_role WHERE role_id = '{input}' AND role_type = 'G') g)"
+
+[[rule.action]]
+label = "Delete account"
+fix = """SQL: DELETE FROM {{prefix}}authorization_role WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}'
+SQL: DELETE FROM {{prefix}}admin_user WHERE user_id = '{cell:1}'"""
+
+[[rule]]
+when = "regex"
+pattern = "ADMIN_ACCOUNT |"
+severity = "info"
+title = "Complete list of administrator accounts"
+max_evidence = 100
+header = "Type | ID | Username | E-mail | Role | Status | Created | Last login | Password history | Age"
+remediation = "Go through the list (user_id|username|email|status|created|last login|password history|age) and confirm that every account is known and still needed. Delete or disable the orphaned accounts. On every row, the «Actions» menu offers: Activate, Deactivate, Log out (closes the active sessions), Reset 2FA (the account sets up 2FA again at its next login), Change role (the ID from the roles table) and Delete account. Before every change the affected rows are saved, so it can be undone with «Restore»."
+
+[[rule.action]]
+label = "Activate"
+fix = "SQL: UPDATE {{prefix}}admin_user SET is_active = 1 WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Deactivate"
+fix = "SQL: UPDATE {{prefix}}admin_user SET is_active = 0 WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Log out"
+fix = "SQL: UPDATE {{prefix}}admin_user_session SET status = 3 WHERE user_id = '{cell:1}' AND status = 1"
+
+[[rule.action]]
+label = "Reset 2FA"
+fix = "SQL: DELETE FROM {{prefix}}tfa_user_config WHERE user_id = '{cell:1}'"
+
+[[rule.action]]
+label = "Change role"
+input = "ID of the new role (from the roles table)"
+input_kind = "number"
+fix = "SQL: UPDATE {{prefix}}authorization_role SET parent_id = '{input}' WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}' AND EXISTS (SELECT 1 FROM (SELECT role_id FROM {{prefix}}authorization_role WHERE role_id = '{input}' AND role_type = 'G') g)"
+
+[[rule.action]]
+label = "Delete account"
+fix = """SQL: DELETE FROM {{prefix}}authorization_role WHERE role_type = 'U' AND user_type = '2' AND user_id = '{cell:1}'
+SQL: DELETE FROM {{prefix}}admin_user WHERE user_id = '{cell:1}'"""
+
+[[rule]]
+when = "regex"
+pattern = "ADMIN_ROLE |"
+severity = "info"
+title = "Administrator roles"
+header = "Type | Role ID | Name | Users"
+max_evidence = 100
+remediation = "The roles defined in System > Permissions > User Roles, with the number of accounts in each. The ID in the second column is the one the «Change role» action asks for. A role with full access (Administrators) should have as few accounts as possible."
+
+[[rule]]
+when = "regex"
+pattern = "ORPHANED_ROLE |"
+severity = "low"
+title = "Orphaned account roles"
+header = "Type | Row ID | Account ID | Username | Parent"
+max_evidence = 100
+remediation = "Rows of type U in authorization_role (the link between an administrator account and its role) whose parent is no longer an existing role, or whose account no longer exists in admin_user. They appear when a role is deleted directly from the database, when an account is deleted without its role row, after incomplete migrations or imports, or when somebody edited the table by hand; an account with an orphaned row next to its valid one used to appear twice in the list. They grant no extra access (Magento uses the valid role), but they are noise that hides real changes — worth checking, especially if nobody knows about them. The «Delete orphaned role» button deletes ONLY that row from authorization_role (by the ID in the second column), not the account: the account keeps its valid role, and if it had no other one it is left without a role and cannot log in until it gets one (the «Change role» action in the account list). Integration roles (user_type 1, e.g. API connectors) are not taken into account. The row is saved first, so the deletion can be undone with «Restore»."
+
+[[rule.action]]
+label = "Delete orphaned role"
+fix = "SQL: DELETE FROM {{prefix}}authorization_role WHERE role_id = '{cell:1}' AND role_type = 'U' AND user_type = '2'"

@@ -1,0 +1,124 @@
+# SMCstylus M2 Scaner – scan module bot-customers.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "bot-customers"
+version = "1.1.0"
+icon = "robot"
+name = "Customer accounts created by bots"
+description = "Flags the customer accounts registered by scanners and bots (breach-research domains, automated prefixes, recent accounts with no order)"
+category = "database"
+kind = "traces"
+help = """
+Searches the customer accounts for automated-registration signatures: addresses from security scanners and breach-research services (breachresearch.io, leakix, shodan, censys, intrigue), prefixes used by bots (deep_, exp_, test_ followed by a hash) and very recently created accounts that have no order at all.
+It matters because an open registration that a scanner finds means anyone can automate it — on a real store, bots fill up the customer table and can be used to probe endpoints. It is not necessarily a break-in, but it is a sign that a registration path is exposed and, sometimes, that an old (closed) website still accepts accounts.
+How to read it: BOT_SCANNER (medium) = email of a known scanner/breach-research service, almost certainly a bot; BOT_PREFIX (low) = automated prefix + hash, probably a bot; info “recent accounts with no order” = context, not necessarily bad. Check which website they appeared on: if it is a store you believe closed, a registration path has been left open.
+"""
+
+timeout_secs = 180
+
+# The name and the e-mail come from whoever creates the account: «|» and newlines are
+# neutralized in SQL, otherwise they would shift the columns (and the date given to `date`)
+# or forge rows/IPs in the table.
+# Script, not sql: the IP is not in the database — we take it from the access logs, from
+# the request that created the account (same second ±1: createPost, REST, GraphQL).
+# ponytail: assumes created_at and the logs are in the same time zone (as
+# on cPanel with a local MySQL); otherwise the IP column stays „-".
+[script]
+shell = '''
+cd {{magento_root}} || exit 1
+eval "$({{php_bin}} -r '$e = include "app/etc/env.php"; $d = $e["db"]["connection"]["default"]; printf("export MYSQL_PWD=%s; H=%s; U=%s; D=%s; P=%s\n", escapeshellarg($d["password"]), escapeshellarg($d["host"]), escapeshellarg($d["username"]), escapeshellarg($d["dbname"]), escapeshellarg($e["db"]["table_prefix"] ?? ""));')"
+ROWS=$(mysql -h"$H" -u"$U" "$D" -N -B <<SQL
+SELECT marker FROM (
+  SELECT CONCAT('BOT_SCANNER: ', CONCAT_WS(' | ', ce.entity_id,
+           REPLACE(REPLACE(REPLACE(TRIM(CONCAT(IFNULL(ce.firstname, ''), ' ', IFNULL(ce.lastname, ''))), '|', '/'), CHAR(10), ' '), CHAR(13), ' '), REPLACE(REPLACE(REPLACE(ce.email, '|', '/'), CHAR(10), ' '), CHAR(13), ' '),
+           IFNULL(w.name, CONCAT('website ', ce.website_id)), ce.created_at,
+           IF(ce.confirmation IS NULL, 'YES', 'NO'))) AS marker
+  FROM ${P}customer_entity ce
+  LEFT JOIN ${P}store_website w ON w.website_id = ce.website_id
+  WHERE ce.email LIKE '%@breachresearch.io'
+     OR ce.email LIKE '%@leakix%'
+     OR ce.email LIKE '%@shodan%'
+     OR ce.email LIKE '%@censys%'
+     OR ce.email LIKE '%@intrigue%'
+     OR ce.email LIKE '%@rapid7%'
+     OR ce.email LIKE '%bugcrowd%'
+     OR ce.email LIKE '%@hackerone%'
+  UNION ALL
+  SELECT CONCAT('BOT_PREFIX: ', CONCAT_WS(' | ', ce.entity_id,
+           REPLACE(REPLACE(REPLACE(TRIM(CONCAT(IFNULL(ce.firstname, ''), ' ', IFNULL(ce.lastname, ''))), '|', '/'), CHAR(10), ' '), CHAR(13), ' '), REPLACE(REPLACE(REPLACE(ce.email, '|', '/'), CHAR(10), ' '), CHAR(13), ' '),
+           IFNULL(w.name, CONCAT('website ', ce.website_id)), ce.created_at,
+           IF(ce.confirmation IS NULL, 'YES', 'NO')))
+  FROM ${P}customer_entity ce
+  LEFT JOIN ${P}store_website w ON w.website_id = ce.website_id
+  WHERE ce.email REGEXP '^(deep|exp|test|scan|probe|poc)_[a-f0-9]{6,}@'
+  UNION ALL
+  SELECT CONCAT('RECENT_NO_ORDER: ', CONCAT_WS(' | ', ce.entity_id,
+           REPLACE(REPLACE(REPLACE(TRIM(CONCAT(IFNULL(ce.firstname, ''), ' ', IFNULL(ce.lastname, ''))), '|', '/'), CHAR(10), ' '), CHAR(13), ' '), REPLACE(REPLACE(REPLACE(ce.email, '|', '/'), CHAR(10), ' '), CHAR(13), ' '),
+           IFNULL(w.name, CONCAT('website ', ce.website_id)), ce.created_at,
+           IF(ce.confirmation IS NULL, 'YES', 'NO')))
+  FROM ${P}customer_entity ce
+  LEFT JOIN ${P}store_website w ON w.website_id = ce.website_id
+  LEFT JOIN ${P}sales_order o ON o.customer_id = ce.entity_id
+  WHERE ce.created_at > DATE_SUB(NOW(), INTERVAL 30 DAY)
+    AND o.entity_id IS NULL
+) q ORDER BY marker
+SQL
+)
+[ -z "$ROWS" ] && exit 0
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# the creation moments (±1 s) in the Apache log format
+printf '%s\n' "$ROWS" | awk -F' [|] ' '{print $5}' | sort -u | while read -r ts; do
+  for d in -1 0 1; do LC_ALL=C date -d "$ts $d sec" +'[%d/%b/%Y:%H:%M:%S'; done
+done | sort -u > "$TMP/pat"
+for f in "$HOME"/access-logs/* "$HOME"/logs/*; do
+  [ -f "$f" ] || continue
+  case "$f" in *.gz) zcat "$f" 2>/dev/null ;; *) cat "$f" 2>/dev/null ;; esac
+done | grep -F -f "$TMP/pat" \
+  | grep -E '"POST [^"]*(customer/account/createpost|/V1/customers[ ?/]|/V1/customers"|graphql)' -i \
+  | awk '{ t = substr($4, 2); print t, $1 }' > "$TMP/hits"
+printf '%s\n' "$ROWS" | while IFS= read -r row; do
+  ts=$(printf '%s' "$row" | awk -F' [|] ' '{print $5}')
+  ip=""
+  for d in 0 -1 1; do
+    k=$(LC_ALL=C date -d "$ts $d sec" +'%d/%b/%Y:%H:%M:%S')
+    ip=$(awk -v k="$k" '$1 == k { print $2; exit }' "$TMP/hits")
+    [ -n "$ip" ] && break
+  done
+  printf '%s | %s\n' "$row" "${ip:--}"
+done
+'''
+
+[[rule]]
+when = "regex"
+pattern = "BOT_SCANNER"
+fix = """SQL: DELETE FROM {{prefix}}customer_grid_flat WHERE entity_id = '{cell:0}'
+SQL: DELETE FROM {{prefix}}customer_entity WHERE entity_id = '{cell:0}'"""
+fix_label = "Delete account"
+header = "ID | Name | E-mail | Website | Created | Confirmed | IP"
+severity = "medium"
+title = "Accounts created by security scanners / breach-research services"
+remediation = "These accounts carry the emails of known scanners (e.g. breachresearch.io) that create accounts on sites with open registration in order to catalog them. They are not real customers — they can be deleted. But their presence confirms that a registration path is reachable automatically: check which website they appeared on. If it is a store you believe closed: disabling its store views (is_active=0) only stops the storefront in the browser, NOT the API — POST /rest/V1/customers (without a store code in the URL) creates accounts on the store view whose code is «default», even if it is inactive. Close the REST registration path or move the «default» code to an active store view. The «Delete account» button on a row deletes the account (and its row in the admin customer grid); addresses and related data are removed with it."
+
+[[rule]]
+when = "regex"
+pattern = "BOT_PREFIX"
+fix = """SQL: DELETE FROM {{prefix}}customer_grid_flat WHERE entity_id = '{cell:0}'
+SQL: DELETE FROM {{prefix}}customer_entity WHERE entity_id = '{cell:0}'"""
+fix_label = "Delete account"
+header = "ID | Name | E-mail | Website | Created | Confirmed | IP"
+severity = "low"
+title = "Accounts with an auto-generated name (prefix + hash)"
+remediation = "Names of the form deep_/exp_/test_ followed by a hash are typical of bot-created accounts. Cross-check them against real activity (orders); if they have none and the email is not plausible, they should be deleted. The «Delete account» button on a row deletes the account (and its row in the admin customer grid); addresses and related data are removed with it."
+
+[[rule]]
+when = "regex"
+pattern = "RECENT_NO_ORDER"
+header = "ID | Name | E-mail | Website | Created | Confirmed | IP"
+severity = "info"
+title = "Recent accounts with no order"
+remediation = "The list of accounts created in the last 30 days that have no order at all (id | name | email | website | created | confirmed | IP). Context, not necessarily a problem — people who signed up and have not bought yet. But if you see many at once, with odd emails or on a website you believe closed, it is a sign of automated registration; cross-check against BOT_SCANNER and BOT_PREFIX."
+max_evidence = 40

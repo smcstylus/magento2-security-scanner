@@ -1,0 +1,54 @@
+# SMCstylus M2 Scaner – scan module real-ip.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "IP-ul real al vizitatorilor"
+description = "Verifică dacă Magento vede IP-ul real al vizitatorilor sau doar IP-ul unui proxy (Varnish/nginx) din fața lui"
+help = """
+Când un proxy (Varnish, nginx, un CDN) stă în fața serverului web, Magento primește cererile de la proxy, nu de la vizitator. Dacă nu e configurat să citească IP-ul real dintr-un header pus de proxy, toate IP-urile înregistrate sunt ale proxy-ului: sesiunile de admin, comenzile, blocarea după parole greșite și limitările pe IP nu mai deosebesc un atacator de un client, iar un atacator nu poate fi identificat sau blocat după IP.
+Modulul compară IP-urile înregistrate în ultimele 30 de zile în admin_user_session.ip și sales_order.remote_ip cu IP-urile serverului (hostname -I, plus 127.0.0.1 și ::1) și caută în app/etc/di.xml, app/code și vendor un di.xml care configurează alternativeHeaders pentru Magento\\Framework\\HTTP\\PhpEnvironment\\RemoteAddress.
+Cum se citește: IP_PROXY_TOT (medium) = toate înregistrările din sursa respectivă au IP-ul serverului — Magento vede proxy-ul; IP_PROXY_PARTIAL (low) = doar o parte (poate fi o integrare care rulează pe server, sau trafic care trece printr-un proxy doar pe unele domenii); IP_REAL (info) = IP-uri de vizitatori; IP_FARA_DATE (info) = nicio înregistrare recentă. ALT_HEADER_SETAT (info) arată headerele configurate; ALT_HEADER_FALSIFICABIL (medium) = Magento citește un header pe care clientul îl poate trimite singur; ALT_HEADER_LIPSA (info) = nu e configurat niciun header alternativ.
+Modulul nu schimbă nimic; remedierea cere configurarea proxy-ului și o recompilare Magento.
+"""
+
+[[rule]]
+pattern = "IP_PROXY_ALL"
+title = "Magento înregistrează IP-ul serverului în loc de IP-ul vizitatorilor"
+remediation = "Un proxy (Varnish/nginx) din fața serverului web ascunde IP-ul real. Dacă doar admin_user_session e afectată, iar comenzile au IP-uri reale, administratorii trec probabil printr-un tunel sau un proxy care rulează pe server (ex. un tunel SSH) — atunci e de ajuns să confirmi că sunt chiar ei. Altfel, remedierea are doi pași. 1) Proxy-ul pune IP-ul clientului într-un header pe care clientul nu-l poate falsifica, suprascriindu-l mereu: în nginx proxy_set_header X-Real-IP $remote_addr; în Varnish, în vcl_recv, set req.http.X-Real-IP = client.ip; 2) Magento citește acel header: într-un modul mic propriu (ex. app/code/Vendor/RealIp, cu registration.php și etc/module.xml), adaugă etc/di.xml cu <type name=\"Magento\\Framework\\HTTP\\PhpEnvironment\\RemoteAddress\"><arguments><argument name=\"alternativeHeaders\" xsi:type=\"array\"><item name=\"x-real-ip\" xsi:type=\"string\">HTTP_X_REAL_IP</item></argument></arguments></type>, apoi bin/magento module:enable Vendor_RealIp, bin/magento setup:upgrade, bin/magento setup:di:compile (în modul production) și bin/magento cache:flush. Nu citi X-Forwarded-For direct: clientul îl poate trimite singur, deci oricine și-ar putea alege IP-ul văzut de Magento (ocolind blocările pe IP). Serverul web trebuie să accepte conexiuni doar de la proxy, altfel headerul poate fi trimis direct."
+header = "Marcaj | Sursă | Rezultat | Detaliu"
+
+[[rule]]
+pattern = "ALT_HEADER_SPOOFABLE"
+title = "Magento citește IP-ul dintr-un header pe care clientul îl poate falsifica"
+remediation = "X-Forwarded-For, Client-IP și Forwarded pot fi trimise de orice client; dacă proxy-ul nu le suprascrie, un atacator își alege singur IP-ul văzut de Magento și ocolește blocările și limitările pe IP. Pune proxy-ul să seteze un header propriu, suprascris mereu (ex. X-Real-IP = IP-ul clientului: proxy_set_header X-Real-IP $remote_addr în nginx, set req.http.X-Real-IP = client.ip în Varnish), schimbă alternativeHeaders din fișierul de pe rând să citească doar HTTP_X_REAL_IP, apoi bin/magento setup:di:compile și bin/magento cache:flush."
+header = "Marcaj | Sursă | Rezultat | Detaliu"
+
+[[rule]]
+pattern = "IP_PROXY_PARTIAL"
+title = "O parte din IP-uri sunt ale serverului"
+remediation = "Câteva înregistrări au IP-ul serverului. Poate fi normal (o integrare sau un script care rulează pe același server și creează comenzi, sau un administrator care se conectează printr-un tunel prin server) sau semn că doar unele domenii trec printr-un proxy. Verifică de unde vin; dacă e un proxy, aplică remedierea de la IP_PROXY_TOT."
+header = "Marcaj | Sursă | Rezultat | Detaliu"
+
+[[rule]]
+pattern = "IP_REAL|IP_NO_DATA|ALT_HEADER_SET|ALT_HEADER_MISSING"
+title = "Ce IP-uri vede Magento"
+remediation = "IP_REAL = sursa conține IP-uri de vizitatori, deci Magento vede IP-ul real. IP_FARA_DATE = nicio înregistrare în ultimele 30 de zile, nu se poate trage o concluzie. ALT_HEADER_LIPSA e normal când nu există proxy în fața serverului web; ALT_HEADER_SETAT arată headerele din care Magento citește IP-ul — verifică să fie puse de proxy și suprascrise mereu."
+header = "Marcaj | Sursă | Rezultat | Detaliu"
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"IP_PROXY_ALL" = "IP_PROXY_TOT"
+"IP_NO_DATA" = "IP_FARA_DATE"
+"ALT_HEADER_SET" = "ALT_HEADER_SETAT"
+"ALT_HEADER_SPOOFABLE" = "ALT_HEADER_FALSIFICABIL"
+"ALT_HEADER_MISSING" = "ALT_HEADER_LIPSA"
+" (30 days)" = " (30 zile)"
+" of " = " din "
+" from the server's IPs" = " de la IP-urile serverului"
+" distinct IPs: " = " IP-uri distincte: "
+"| not configured |" = "| neconfigurat |"
+"no di.xml in app/etc, app/code or vendor" = "niciun di.xml în app/etc, app/code sau vendor"
+"no HTTP_ header" = "niciun header HTTP_"

@@ -1,0 +1,62 @@
+# SMCstylus M2 Scaner – scan module htaccess-guard.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "htaccess-guard"
+version = "1.0.0"
+icon = "file-lock"
+name = ".htaccess protections"
+description = "Checks the defensive rules in .htaccess: blocking the unauthenticated upload endpoint and forbidding PHP execution in pub/media"
+category = "web"
+kind = "surface"
+help = """
+Checks the installation's core .htaccess files (the root, pub/ and pub/media/) for three defenses that matter in practice: blocking PHP execution in pub/media, blocking the unauthenticated upload endpoint customer/address_file/upload, and using %{THE_REQUEST} instead of %{REQUEST_URI} (which on cPanel vhosts may not get evaluated at all).
+It matters because pub/media is written by users: if an attacker uploads a .php file there and the server executes it, they get a shell on {{site_name}}.
+How to read the result: MISSING_FILE or MISSING_PHP_GUARD (high) means PHP execution is not blocked — the most serious case; MISSING_UPLOAD_BLOCK (high) means the upload route is not filtered; NOTE_NO_THE_REQUEST (info) is only a warning that the existing rules may rely on a variable that does not get evaluated on cPanel.
+Confirm every high finding for REAL with a .php and a .php8 probe file requested over the web (both must return 403), not just by reading the file.
+"""
+
+[script]
+shell = '''
+for F in {{magento_root}}/.htaccess {{magento_root}}/pub/.htaccess; do
+  if [ ! -f "$F" ]; then
+    echo "MISSING_FILE: $F"
+  else
+    grep -q "customer/address_file/upload" "$F" || echo "MISSING_UPLOAD_BLOCK: $F"
+    grep -q "THE_REQUEST" "$F" || echo "NOTE_NO_THE_REQUEST: $F"
+  fi
+done
+F="{{magento_root}}/pub/media/.htaccess"
+if [ ! -f "$F" ]; then
+  echo "MISSING_FILE: $F"
+else
+  # a valid guard in any form: the php[0-9] class, the PCRE class php\d,
+  # or the PHP engine turned off (php_flag engine 0) — all block execution
+  grep -Eq 'php\[0-9\]|php\\d|php_flag[[:space:]]+engine[[:space:]]+(0|[Oo]ff)' "$F" \
+    || echo "MISSING_PHP_GUARD: $F"
+fi
+'''
+
+[[rule]]
+when = "regex"
+pattern = "MISSING_PHP_GUARD|MISSING_FILE"
+severity = "high"
+title = "PHP execution is not blocked (or .htaccess is missing entirely)"
+remediation = "Add this exact block to the flagged .htaccess file: <FilesMatch \"\\.(php[0-9]*|pht[0-9]*|phtml[0-9]*|phps|phar|inc)$\"> Require all denied </FilesMatch>. The legacy filter ph(p[3457]?|t|tml) MISSES the .php6/.php8 extensions — extensions commonly used for webshells. Then verify for REAL with a probe file: put a .php and a .php8 in the directory and request them over the web — both must return 403; delete the probe immediately."
+
+[[rule]]
+when = "regex"
+pattern = "MISSING_UPLOAD_BLOCK"
+severity = "high"
+title = "The customer/address_file/upload endpoint is not blocked in .htaccess"
+remediation = "Add the rule: RewriteCond %{THE_REQUEST} \\s/+(pub/)?customer/address_file/upload [NC] followed by RewriteRule .* - [F,L]. WARNING: on cPanel vhosts, %{REQUEST_URI} in .htaccess may NOT get evaluated at all — use %{THE_REQUEST} (a common pitfall)."
+
+[[rule]]
+when = "regex"
+pattern = "NOTE_NO_THE_REQUEST"
+severity = "info"
+title = ".htaccess file with no rule on %{THE_REQUEST}"
+remediation = "Check whether the existing blocking rules rely on %{REQUEST_URI} — on cPanel vhosts it may not get evaluated; move them to %{THE_REQUEST}."

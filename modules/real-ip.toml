@@ -1,0 +1,95 @@
+# SMCstylus M2 Scaner – scan module real-ip.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "real-ip"
+version = "1.0.0"
+icon = "globe"
+name = "Visitors' real IP"
+description = "Checks whether Magento sees the visitors' real IP or only the IP of a proxy (Varnish/nginx) in front of it"
+category = "web"
+kind = "surface"
+timeout_secs = 120
+help = """
+When a proxy (Varnish, nginx, a CDN) sits in front of the web server, Magento receives the requests from the proxy, not from the visitor. Unless it is configured to read the real IP from a header set by the proxy, every recorded IP belongs to the proxy: admin sessions, orders, the lock after wrong passwords and per-IP limits can no longer tell an attacker from a customer, and an attacker cannot be identified or blocked by IP.
+The module compares the IPs recorded in the last 30 days in admin_user_session.ip and sales_order.remote_ip with the server's own IPs (hostname -I, plus 127.0.0.1 and ::1) and searches app/etc/di.xml, app/code and vendor for a di.xml that configures alternativeHeaders for Magento\\Framework\\HTTP\\PhpEnvironment\\RemoteAddress.
+How to read it: IP_PROXY_ALL (medium) = every record in that source has the server's IP — Magento sees the proxy; IP_PROXY_PARTIAL (low) = only some of them (it can be an integration running on the server, or traffic that goes through a proxy only on some domains); IP_REAL (info) = visitor IPs; IP_NO_DATA (info) = no recent records. ALT_HEADER_SET (info) shows the configured headers; ALT_HEADER_SPOOFABLE (medium) = Magento reads a header the client can send itself; ALT_HEADER_MISSING (info) = no alternative header is configured.
+The module changes nothing; the fix needs the proxy to be configured and a Magento recompilation.
+"""
+
+[script]
+shell = '''
+cd {{magento_root}} || exit 1
+eval "$({{php_bin}} -r '$e = include "app/etc/env.php"; $d = $e["db"]["connection"]["default"]; printf("export MYSQL_PWD=%s; H=%s; U=%s; D=%s; P=%s\n", escapeshellarg($d["password"]), escapeshellarg($d["host"]), escapeshellarg($d["username"]), escapeshellarg($d["dbname"]), escapeshellarg($e["db"]["table_prefix"] ?? ""));')"
+# The server's IPs, as an SQL list; only IP characters, so nothing else gets into the query.
+OWN="'127.0.0.1','::1'"
+for ip in $(hostname -I 2>/dev/null); do
+  case "$ip" in *[!0-9A-Fa-f.:]*) continue ;; esac
+  OWN="$OWN,'$ip'"
+done
+# One row per source: MARKER | source | result | detail
+mysql -h"$H" -u"$U" "$D" -N -B <<SQL
+SELECT CONCAT_WS(' | ',
+  CASE WHEN n = 0 THEN 'IP_NO_DATA' WHEN srv = n THEN 'IP_PROXY_ALL' WHEN srv > 0 THEN 'IP_PROXY_PARTIAL' ELSE 'IP_REAL' END,
+  src, CONCAT(srv, ' of ', n, ' from the server''s IPs'),
+  CONCAT(d, ' distinct IPs: ', IFNULL(ex, '-')))
+FROM (
+  SELECT 'admin_user_session.ip (30 days)' AS src, COUNT(*) AS n, IFNULL(SUM(ip IN ($OWN)), 0) AS srv, COUNT(DISTINCT ip) AS d,
+         SUBSTRING_INDEX(GROUP_CONCAT(DISTINCT REPLACE(ip, '|', '/') SEPARATOR ' '), ' ', 3) AS ex
+  FROM ${P}admin_user_session WHERE updated_at > NOW() - INTERVAL 30 DAY AND IFNULL(ip, '') <> ''
+  UNION ALL
+  SELECT 'sales_order.remote_ip (30 days)', COUNT(*), IFNULL(SUM(remote_ip IN ($OWN)), 0), COUNT(DISTINCT remote_ip),
+         SUBSTRING_INDEX(GROUP_CONCAT(DISTINCT REPLACE(remote_ip, '|', '/') SEPARATOR ' '), ' ', 3)
+  FROM ${P}sales_order WHERE created_at > NOW() - INTERVAL 30 DAY AND IFNULL(remote_ip, '') <> ''
+) q
+SQL
+# alternativeHeaders for RemoteAddress, from any di.xml (global or per area)
+FOUND=0
+for f in app/etc/di.xml app/code/*/*/etc/di.xml app/code/*/*/etc/*/di.xml vendor/*/*/etc/di.xml vendor/*/*/etc/*/di.xml; do
+  [ -f "$f" ] && grep -q "alternativeHeaders" "$f" 2>/dev/null || continue
+  FOUND=1
+  HDRS=$(sed -n '/alternativeHeaders/,/<\/argument>/p' "$f" | grep -o 'HTTP_[A-Za-z0-9_]*' | sort -u | tr '\n' ' ')
+  case "$HDRS" in
+    *HTTP_X_FORWARDED_FOR*|*HTTP_CLIENT_IP*|*HTTP_FORWARDED*) M=ALT_HEADER_SPOOFABLE ;;
+    *) M=ALT_HEADER_SET ;;
+  esac
+  echo "$M | RemoteAddress alternativeHeaders | ${HDRS:-no HTTP_ header} | $f"
+done
+[ "$FOUND" -eq 0 ] && echo "ALT_HEADER_MISSING | RemoteAddress alternativeHeaders | not configured | no di.xml in app/etc, app/code or vendor"
+exit 0
+'''
+
+[[rule]]
+when = "regex"
+pattern = "IP_PROXY_ALL"
+severity = "medium"
+title = "Magento records the server's IP instead of the visitors' IP"
+header = "Marker | Source | Result | Detail"
+remediation = "A proxy (Varnish/nginx) in front of the web server hides the real IP. If only admin_user_session is affected while orders have real IPs, administrators probably go through a tunnel or a proxy running on the server (e.g. an SSH tunnel) — then it is enough to confirm it is really them. Otherwise the fix has two steps. 1) The proxy puts the client's IP in a header the client cannot forge, always overwriting it: in nginx proxy_set_header X-Real-IP $remote_addr; in Varnish, in vcl_recv, set req.http.X-Real-IP = client.ip; 2) Magento reads that header: in a small custom module (e.g. app/code/Vendor/RealIp, with registration.php and etc/module.xml), add etc/di.xml with <type name=\"Magento\\Framework\\HTTP\\PhpEnvironment\\RemoteAddress\"><arguments><argument name=\"alternativeHeaders\" xsi:type=\"array\"><item name=\"x-real-ip\" xsi:type=\"string\">HTTP_X_REAL_IP</item></argument></arguments></type>, then bin/magento module:enable Vendor_RealIp, bin/magento setup:upgrade, bin/magento setup:di:compile (in production mode) and bin/magento cache:flush. Do not read X-Forwarded-For directly: the client can send it itself, so anyone could pick the IP Magento sees (bypassing IP blocks). The web server must accept connections only from the proxy, otherwise the header can be sent directly."
+
+[[rule]]
+when = "regex"
+pattern = "ALT_HEADER_SPOOFABLE"
+severity = "medium"
+title = "Magento reads the IP from a header the client can forge"
+header = "Marker | Source | Result | Detail"
+remediation = "X-Forwarded-For, Client-IP and Forwarded can be sent by any client; if the proxy does not overwrite them, an attacker picks the IP Magento sees and bypasses IP blocks and limits. Have the proxy set its own header, always overwritten (e.g. X-Real-IP = the client's IP: proxy_set_header X-Real-IP $remote_addr in nginx, set req.http.X-Real-IP = client.ip in Varnish), change alternativeHeaders in the file on the row to read only HTTP_X_REAL_IP, then bin/magento setup:di:compile and bin/magento cache:flush."
+
+[[rule]]
+when = "regex"
+pattern = "IP_PROXY_PARTIAL"
+severity = "low"
+title = "Some of the IPs belong to the server"
+header = "Marker | Source | Result | Detail"
+remediation = "A few records have the server's IP. It can be normal (an integration or a script running on the same server that creates orders, or an administrator connecting through a tunnel via the server) or a sign that only some domains go through a proxy. Check where they come from; if it is a proxy, apply the fix described for IP_PROXY_ALL."
+
+[[rule]]
+when = "regex"
+pattern = "IP_REAL|IP_NO_DATA|ALT_HEADER_SET|ALT_HEADER_MISSING"
+severity = "info"
+title = "Which IPs Magento sees"
+header = "Marker | Source | Result | Detail"
+remediation = "IP_REAL = the source holds visitor IPs, so Magento sees the real IP. IP_NO_DATA = no record in the last 30 days, no conclusion can be drawn. ALT_HEADER_MISSING is normal when there is no proxy in front of the web server; ALT_HEADER_SET shows the headers Magento reads the IP from — check that the proxy sets them and always overwrites them."

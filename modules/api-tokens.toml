@@ -1,0 +1,48 @@
+# SMCstylus M2 Scaner – scan module api-tokens.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "api-tokens"
+version = "1.1.0"
+icon = "plug"
+name = "Integrations and API tokens"
+description = "Lists the OAuth tokens and their consumers; flags the access tokens that are still active"
+category = "database"
+kind = "surface"
+help = """
+Lists the OAuth tokens from oauth_token together with the consumer (integration) they belong to and highlights the access tokens that are still active. It matters because an integration token often carries broad rights — 2FA reset, customer impersonation, reading orders — and an active token that no system claims anymore is a back door that stays open indefinitely. The medium marker TOKEN_ACTIVE flags every unrevoked token of type access: each one must be attributed to a known integration, otherwise it gets revoked. The info row gives the complete list (entity_id|consumer|type|status|created|admin_id|customer_id), so you can check who uses each integration, since when and with what rights.
+"""
+
+sql = """
+SELECT CONCAT_WS('|',
+  t.entity_id,
+  IFNULL(c.name,'(no consumer)'),
+  t.type,
+  IF(t.revoked=0 AND t.type='access','TOKEN_ACTIVE','revoked/temporary'),
+  t.created_at,
+  IFNULL(t.admin_id,'-'),
+  IFNULL(t.customer_id,'-')
+)
+FROM {{prefix}}oauth_token t
+LEFT JOIN {{prefix}}oauth_consumer c ON c.entity_id = t.consumer_id
+"""
+
+[[rule]]
+when = "regex"
+pattern = "TOKEN_ACTIVE"
+fix = "SQL: UPDATE {{prefix}}oauth_token SET revoked = 1 WHERE entity_id = '{cell:0}'"
+fix_label = "Revoke"
+severity = "medium"
+title = "Every active token must be attributed to a known system"
+header = "ID | Consumer | Type | Status | Created | Admin ID | Customer ID"
+remediation = "A common case is an active token that belongs to nobody yet carries the right to reset 2FA plus impersonate customers. Revoke everything that cannot be attributed to a known system; for what remains, cut the rights of the integration role down to the minimum actually used. The «Revoke» button on a row marks the token as revoked (revoked = 1); the integration that used it gets 401 until a new one is issued."
+
+[[rule]]
+when = "nonempty"
+severity = "info"
+title = "Complete list of OAuth tokens"
+header = "ID | Consumer | Type | Status | Created | Admin ID | Customer ID"
+remediation = "Go through the list (entity_id|consumer|type|status|created|admin_id|customer_id) and check every integration: who uses it, since when and with what rights."

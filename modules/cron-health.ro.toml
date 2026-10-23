@@ -1,0 +1,25 @@
+# SMCstylus M2 Scaner – scan module cron-health.ro.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+name = "Sănătatea cronului Magento"
+description = "Verifica daca cronul Magento a mai avut o rulare reusita in ultimele 2 ore"
+help = """
+Modulul se uita in tabela cron_schedule si verifica daca exista o rulare cu status «success» in ultimele 2 ore.
+Conteaza pentru ca in Magento cronul tine in viata reindexarea, trimiterea mailurilor, generarea sitemap-ului, curatarea sesiunilor si multe altele; cand cronul moare, totul se opreste tacut, fara nicio eroare vizibila in magazin.
+Cum citesti rezultatul: ALERT_CRON_MORT (high) apare cand nu exista nicio rulare reusita in ultimele 2 ore (sau niciodata) si inseamna ca procesele de fundal sunt oprite — de verificat crontab-ul si logurile. Daca cronul e sanatos, modulul nu ridica nicio alerta.
+"""
+
+[[rule]]
+pattern = "ALERT_CRON_DEAD"
+title = "Cronul Magento nu mai rulează"
+remediation = "Un cron mort poate trece neobservat luni de zile, timp în care indexări, mailuri, totul rămâne oprit. Verifică crontab -l (intrarea pentru bin/magento cron:run există? a fost ștearsă sau înlocuită?), apoi rulează manual php bin/magento cron:run din rădăcina Magento și citește var/log/ (cron.log, system.log, exception.log) pentru cauza."
+
+# Phrases from the script output, translated in the evidence at display time.
+[output]
+"ALERT_CRON_DEAD: last successful run " = "ALERT_CRON_MORT: ultima rulare reusita "
+"NEVER" = "NICIODATA"
+"ok: last run " = "ok: ultima rulare "

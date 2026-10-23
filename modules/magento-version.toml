@@ -1,0 +1,49 @@
+# SMCstylus M2 Scaner – scan module magento-version.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "magento-version"
+version = "1.0.0"
+icon = "refresh"
+name = "Magento version + vulnerabilities"
+description = "Reports the installed version (CLI + composer.lock) and runs composer audit on the locked dependencies"
+category = "web"
+kind = "change"
+timeout_secs = 180
+help = """
+Reports the installed Magento version from two independent sources (bin/magento --version and composer.lock) and runs composer audit on the locked dependencies to flag the known vulnerabilities (CVEs) in the installed packages.
+It matters because most Magento compromises exploit versions that are one security patch behind — comparing the version with the latest Adobe patch is the first thing to confirm on {{site_name}}.
+How to read the result: VERSION and LOCK (info) show the detected version, which you compare by hand with the latest published 2.4.x patch; ALERT_VULN (high) means composer audit found a known vulnerability in a locked dependency and it must be updated.
+If “NOTE: composer unavailable” appears, the dependency audit could not run, but the version is still reported from the first two sources.
+"""
+
+[script]
+shell = '''
+cd {{magento_root}} || exit 2
+{{php_bin}} bin/magento --version 2>/dev/null | sed "s/^/VERSION: /"
+{{php_bin}} -r 'foreach (json_decode(file_get_contents("composer.lock"), true)["packages"] as $p) { if ($p["name"] == "magento/product-community-edition") { echo "LOCK: " . $p["version"] . "\n"; } }' 2>/dev/null
+CB=$(command -v composer)
+if [ -n "$CB" ]; then
+  {{php_bin}} "$CB" audit --locked 2>&1 | grep -i "advisor" | grep -iv "^no security" | sed "s/^/ALERT_VULN: /"
+else
+  echo "NOTE: composer unavailable"
+fi
+'''
+
+[[rule]]
+when = "regex"
+pattern = "ALERT_VULN"
+severity = "high"
+title = "Known vulnerabilities in dependencies"
+remediation = "Upgrade to the latest 2.4.x patch with the composer require-commerce plugin (NOT a plain composer require — it refuses the magento/product-community-edition metapackage). Recommended procedure: proper maintenance mode, roughly 30 minutes."
+
+[[rule]]
+when = "regex"
+pattern = "VERSION|LOCK"
+severity = "info"
+title = "Installed Magento version"
+remediation = "Compare with the latest Adobe patch published for the 2.4.x line; any version that is one security patch behind must be updated."
+max_evidence = 5

@@ -1,0 +1,64 @@
+# SMCstylus M2 Scaner – scan module cron-audit.
+#
+# @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
+# @copyright Copyright (c) 2026 Mihai Calin Simion
+# @license   MIT, see the LICENSE file
+# @link      https://github.com/smcstylus/magento2-security-scanner
+
+id = "cron-audit"
+version = "1.0.0"
+icon = "timer"
+name = "User crontab"
+description = "Audits the user's crontab: non-Magento entries, suspicious entries (/tmp, wget, curl, base64) and missing MAILTO."
+category = "server"
+kind = "change"
+help = """
+Audits the user's crontab and classifies each entry. Cron is the favorite place for persistence: an attacker leaves a script here that reinstalls the infection after every cleanup, so a single unnoticed line undoes everything you deleted.
+SUSPECT_CRON (critical) marks entries that touch /tmp or /var/tmp or run wget/curl/base64 — payload download-and-execute patterns; nothing legitimate runs like that. NONMAGENTO (medium) marks entries that are neither the Magento command (bin/magento) nor a variable assignment, so you can attribute them to an author. NO_MAILTO (low) flags the absence of an address where cron errors should arrive.
+If there is no crontab, the module prints 'ok: empty crontab' and raises no finding. Any entry that nobody claims is treated as potential persistence and removed.
+"""
+
+[script]
+shell = '''
+C=$(crontab -l 2>/dev/null)
+if [ -z "$C" ]; then
+  echo "ok: empty crontab"
+  exit 0
+fi
+printf '%s\n' "$C" | while IFS= read -r line; do
+  case "$line" in
+    '') continue ;;
+    '#'*) continue ;;
+  esac
+  case "$line" in
+    *bin/magento*) ;;
+    [A-Za-z_]*=*) ;;
+    *) echo "NONMAGENTO: $line" ;;
+  esac
+  case "$line" in
+    */tmp*|*/var/tmp*|*wget*|*curl*|*base64*) echo "SUSPECT_CRON: $line" ;;
+  esac
+done
+printf '%s\n' "$C" | grep -q 'MAILTO=' || echo "NO_MAILTO"
+'''
+
+[[rule]]
+when = "regex"
+pattern = "SUSPECT_CRON"
+severity = "critical"
+title = "Suspicious cron entries (/tmp, wget, curl, base64)"
+remediation = "Nothing legitimate runs from /tmp or /var/tmp in cron. A common pattern: a script hidden in a system-looking directory under /var/tmp (of the form /var/tmp/.cache-something/sync.sh) persists through cron and reinstalls the infection on every run. Also check the commented-out entries — they may be traces someone saw and did not report. Copy the target script as evidence, then remove the entry from the crontab and delete the script."
+
+[[rule]]
+when = "regex"
+pattern = "NONMAGENTO"
+severity = "medium"
+title = "Cron entries that are not Magento"
+remediation = "Identify the author of every non-Magento entry. Any entry that nobody claims is treated as potential persistence and removed."
+
+[[rule]]
+when = "regex"
+pattern = "NO_MAILTO"
+severity = "low"
+title = "Crontab without MAILTO"
+remediation = "Set MAILTO to a real address at the top of the crontab, so cron errors reach someone. The Magento cron can be dead for months without anyone noticing — with MAILTO set, the first error lands in an inbox."
