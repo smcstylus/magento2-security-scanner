@@ -1,6 +1,6 @@
 [package]
-name = "smc-m2-scanner"
-version = "1.14.2"
+name = "smcstylus-m2-scaner"
+version = "1.15.0"
 edition = "2021"
 description = "Desktop app that audits Magento 2 shops over SSH: security scans, AI-text and review clean-up, and a guarded AI assistant"
 license = "MIT"

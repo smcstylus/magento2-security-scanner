@@ -6,7 +6,7 @@
 # @link      https://github.com/smcstylus/magento2-security-scanner
 
 # The AI pattern catalog (spec §3.2). Can be overridden/extended from
-# ~/.config/smc-m2-scanner/ai-patterns.toml (same format; the same `id` replaces,
+# ~/.config/smcstylus-m2-scaner/ai-patterns.toml (same format; the same `id` replaces,
 # a new `id` is added).
 #
 # Fields: id, provider, tier (sure|review|info), regex (the `regex` crate, no look-around),

@@ -333,7 +333,7 @@ static BUNDLED_MODULES: include_dir::Dir<'_> =
 ///
 /// Load order (later overrides by id): the embedded modules,
 /// the `modules/` folder next to the binary / in the repo, then
-/// `~/.config/smc-m2-scanner/modules/` (the user's — the AI can also
+/// `~/.config/smcstylus-m2-scaner/modules/` (the user's — the AI can also
 /// write new modules here).
 pub fn registry() -> Vec<Box<dyn Scan>> {
     use std::collections::BTreeMap;

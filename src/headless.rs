@@ -15,7 +15,9 @@ use crate::scan::ScanCtx;
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 
-const UNIT: &str = "smc-m2-scanner-scan";
+const UNIT: &str = "smcstylus-m2-scaner-scan";
+/// The unit name before 1.15.0 (moved from Settings → General).
+const LEGACY_UNIT: &str = "smc-m2-scanner-scan";
 
 /// Runs the scans for the site (the first one in the config by default). Returns the
 /// exit code: 0 = nothing new and serious, 2 = new critical/high results.
@@ -63,7 +65,7 @@ pub fn run(site_name: Option<&str>) -> Result<i32> {
     println!("{}", body.join("\n"));
     let title = format!("SMCstylus M2 Scaner — {}: {} {}", site.name, serious.len(), tr("new serious findings"));
     let _ = std::process::Command::new("notify-send")
-        .args(["--urgency=critical", "--app-name=SMCstylus M2 Scaner", "--icon=smc-m2-scanner", &title, &body.join("\n")])
+        .args(["--urgency=critical", "--app-name=SMCstylus M2 Scaner", "--icon=smcstylus-m2-scaner", &title, &body.join("\n")])
         .status();
     Ok(2)
 }
@@ -81,6 +83,13 @@ pub fn install_timer(site: &str, hours: u32) -> Result<String> {
     if site.is_empty() || !site.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
         bail!("{}: {site}", tr("site name not usable for the timer"));
     }
+    write_units(site, hours)?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", &format!("{UNIT}.timer")])?;
+    Ok(timer_status())
+}
+
+fn write_units(site: &str, hours: u32) -> Result<()> {
     let exe = std::env::current_exe()?;
     let dir = units_dir();
     std::fs::create_dir_all(&dir)?;
@@ -95,8 +104,42 @@ pub fn install_timer(site: &str, hours: u32) -> Result<String> {
         dir.join(format!("{UNIT}.timer")),
         format!("[Unit]\nDescription=SMCstylus M2 Scaner — every {hours} hours\n\n[Timer]\nOnStartupSec=10min\nOnUnitActiveSec={hours}h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"),
     )?;
+    Ok(())
+}
+
+/// The scheduled scan installed before 1.15.0 under the old unit name, as
+/// (site, hours). It keeps working (same binary); Settings → General offers
+/// to move it with one click instead of touching systemd at every start.
+pub fn legacy_timer() -> Option<(String, u32)> {
+    let read = |ext: &str| std::fs::read_to_string(units_dir().join(format!("{LEGACY_UNIT}.{ext}"))).ok();
+    parse_legacy(&read("service")?, &read("timer")?)
+}
+
+fn parse_legacy(service: &str, timer: &str) -> Option<(String, u32)> {
+    let site = service.lines().find_map(|l| l.strip_prefix("ExecStart="))?.rsplit_once(" --scan ")?.1.trim().to_string();
+    let hours = timer.lines().find_map(|l| l.strip_prefix("OnUnitActiveSec="))?.trim().strip_suffix('h')?.parse().ok()?;
+    Some((site, hours))
+}
+
+/// Moves the old scheduled scan to the new unit name: same site and interval,
+/// the new timer enabled only if the old one was; the old units are removed
+/// only after the new ones are written.
+pub fn move_legacy_timer() -> Result<String> {
+    let (site, hours) = legacy_timer().context(tr("no scheduled scan under the old name"))?;
+    let was_enabled = std::process::Command::new("systemctl")
+        .args(["--user", "is-enabled", "--quiet", &format!("{LEGACY_UNIT}.timer")])
+        .status()
+        .is_ok_and(|s| s.success());
+    write_units(&site, hours)?;
     systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", &format!("{UNIT}.timer")])?;
+    if was_enabled {
+        systemctl(&["enable", "--now", &format!("{UNIT}.timer")])?;
+    }
+    let _ = systemctl(&["disable", "--now", &format!("{LEGACY_UNIT}.timer")]);
+    for ext in ["service", "timer"] {
+        let _ = std::fs::remove_file(units_dir().join(format!("{LEGACY_UNIT}.{ext}")));
+    }
+    systemctl(&["daemon-reload"])?;
     Ok(timer_status())
 }
 
@@ -129,4 +172,18 @@ fn systemctl(args: &[&str]) -> Result<()> {
         bail!("systemctl --user {} -> {st}", args.join(" "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_old_units() {
+        let service = "[Unit]\nDescription=x\n\n[Service]\nType=oneshot\nExecStart=/home/u/.local/bin/SMCstylus-m2-scaner --scan shop-live\nSuccessExitStatus=2\n";
+        let timer = "[Timer]\nOnStartupSec=10min\nOnUnitActiveSec=6h\nPersistent=true\n";
+        assert_eq!(parse_legacy(service, timer), Some(("shop-live".to_string(), 6)));
+        assert_eq!(parse_legacy("ExecStart=/x/SMCstylus-m2-scaner\n", timer), None);
+        assert_eq!(parse_legacy(service, "OnUnitActiveSec=10min\n"), None);
+    }
 }

@@ -183,7 +183,7 @@ fn run_cli(p: &ProviderConfig, prompt: &str, progress: &mut dyn FnMut(String)) -
     let bin = p.effective_command();
     progress(crate::i18n::tr("running {bin} (local CLI)…").replace("{bin}", &bin.to_string()));
 
-    let workdir = std::env::temp_dir().join(format!("smc-m2-cli-{}", std::process::id()));
+    let workdir = std::env::temp_dir().join(format!("smcstylus-m2-scaner-cli-{}", std::process::id()));
     std::fs::create_dir_all(&workdir).ok();
 
     let mut cmd = Command::new(&bin);

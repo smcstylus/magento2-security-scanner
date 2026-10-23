@@ -31,8 +31,14 @@ mod siteinfo;
 mod sshconfig;
 
 fn main() -> eframe::Result {
-    // `SMCstylus-m2-scaner --scan [site]`: headless scan (systemd timer)
+    // before anything reads the configuration or the data
+    config::migrate_legacy_dirs();
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--version") {
+        println!("SMCstylus M2 Scaner {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    // `SMCstylus-m2-scaner --scan [site]`: headless scan (systemd timer)
     if args.get(1).map(String::as_str) == Some("--scan") {
         let code = match headless::run(args.get(2).map(String::as_str)) {
             Ok(c) => c,
@@ -49,7 +55,7 @@ fn main() -> eframe::Result {
         // Must match StartupWMClass in the .desktop file, otherwise
         // the compositor does not link the window to the menu entry and shows
         // a generic icon in the taskbar.
-        .with_app_id("smc-m2-scanner");
+        .with_app_id(config::APP_ID);
     if let Some(icon) = load_icon() {
         viewport = viewport.with_icon(icon);
     }

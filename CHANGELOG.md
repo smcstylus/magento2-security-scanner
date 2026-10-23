@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.15.0] - 2026-10-23
+
+### Changed
+
+- Technical name smcstylus-m2-scaner everywhere (package, menu entry, icons,
+  config and data folders, scheduled scan, man page); existing data is moved
+  automatically on first start (if the move fails, it is copied and the old
+  folder is kept).
+- The `.deb` replaces the package of earlier versions; `install.sh` removes
+  their menu entry, icons and alias.
+- A scheduled scan set up by an earlier version keeps running; Settings →
+  General shows it and moves it to the new name with one click.
+- The `.htaccess` sections and the server-side copies use the new name;
+  sections written by earlier versions are still recognised and updated from
+  the IP Scanner, after confirmation.
+- The ready-to-install packages of the current version are in `dist/`.
+
+### Added
+
+- `--version`.
+
 ## [1.14.2] - 2026-10-23
 
 ### Added

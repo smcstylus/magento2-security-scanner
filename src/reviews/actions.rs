@@ -381,7 +381,7 @@ pub fn restore(ctx: &ScanCtx, entry: &journal::Entry) -> Result<Option<String>> 
     entry.check_identity(&ctx.site)?;
     let path = entry.backup.as_deref().filter(|_| entry.kind == "review");
     let path = path.ok_or_else(|| anyhow!("{}", tr("entry without a review backup")))?;
-    let text = std::fs::read_to_string(path)?;
+    let text = std::fs::read_to_string(crate::config::relocated(path))?;
     let sc = header(&text)?;
     if norm_ids(&entry.review_ids).ok().as_deref() != Some(&sc.ids[..]) {
         bail!("{}", tr("the backup does not match the journal entry"));

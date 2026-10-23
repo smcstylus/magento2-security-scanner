@@ -1,13 +1,15 @@
-.TH SMC-M2-SCANNER 1 "October 2026" "SMCstylus M2 Scaner" "User Commands"
+.TH SMCSTYLUS-M2-SCANER 1 "October 2026" "SMCstylus M2 Scaner" "User Commands"
 .SH NAME
-smc-m2-scanner \- Magento 2 security audit over SSH, with an AI assistant
+smcstylus-m2-scaner \- Magento 2 security audit over SSH, with an AI assistant
 .SH SYNOPSIS
-.B smc-m2-scanner
+.B smcstylus-m2-scaner
 .br
-.B smc-m2-scanner \-\-scan
+.B smcstylus-m2-scaner \-\-scan
 .RI [ site ]
+.br
+.B smcstylus-m2-scaner \-\-version
 .SH DESCRIPTION
-.B smc-m2-scanner
+.B smcstylus-m2-scaner
 is a desktop application that audits Magento 2 shops over SSH: security scans,
 AI-text and review clean-up, and a guarded AI assistant.
 Scans only read; anything that writes asks for confirmation first.
@@ -23,6 +25,9 @@ example from a systemd timer). Prints the serious findings and does not
 change anything on the server. If
 .I site
 is given, only that configured site is scanned.
+.TP
+.B \-\-version
+Print the version and exit.
 .PP
 Exit status of
 .BR \-\-scan :
@@ -30,15 +35,19 @@ Exit status of
 high results, 1 on error.
 .SH FILES
 .TP
-.I ~/.config/smc-m2-scanner/config.toml
+.I ~/.config/smcstylus-m2-scaner/config.toml
 Configuration: sites, SSH hosts and preferences.
 .TP
-.I ~/.config/smc-m2-scanner/env
+.I ~/.config/smcstylus-m2-scaner/env
 Optional environment-style file with secrets referenced as
 .BR env: NAME .
 .TP
-.I ~/.local/share/smc-m2-scanner/
-Data: history, logs (\fIlogs/\fR) and exported reports (\fIreports/\fR).
+.I ~/.local/share/smcstylus-m2-scaner/
+Data: history, logs (\fIlogs/\fR), exported reports (\fIreports/\fR),
+backups and the change journal.
+.PP
+Versions before 1.15.0 used folders named after the old technical name;
+they are moved to the folders above at the first start.
 .SH SEE ALSO
 .BR ssh (1),
 .BR ssh_config (5)
@@ -47,4 +56,4 @@ Documentation: https://github.com/smcstylus/magento2-security-scanner
 .SH AUTHOR
 Mihai Calin Simion <simion.mihai.calin@gmail.com>, https://smcstylus.com
 .SH LICENSE
-MIT. See /usr/share/doc/smc-m2-scanner/copyright.
+MIT. See /usr/share/doc/smcstylus-m2-scaner/copyright.

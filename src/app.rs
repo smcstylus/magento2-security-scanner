@@ -254,6 +254,8 @@ pub struct App {
     /// New rows compared with the previous run: scan_id → count, per result.
     new_marks: std::collections::HashMap<String, Vec<usize>>,
     timer_status: String,
+    /// The scheduled scan under the pre-1.15.0 unit name: (site, hours).
+    legacy_timer: Option<(String, u32)>,
     /// The site card in the sidebar: (site, result); None = not read yet.
     site_info: Option<(String, Result<crate::siteinfo::SiteInfo, String>)>,
     site_info_loading: bool,
@@ -374,6 +376,7 @@ impl App {
             history: crate::history::load(),
             new_marks: Default::default(),
             timer_status: crate::headless::timer_status(),
+            legacy_timer: crate::headless::legacy_timer(),
             site_info: None,
             site_info_loading: false,
             aitext: Default::default(),
@@ -3034,6 +3037,21 @@ impl App {
                     }
                 });
                 ui.label(RichText::new(&self.timer_status).weak().small());
+                if let Some((site, hours)) = self.legacy_timer.clone() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(t(lang, "set.gen.timer_legacy").replace("{site}", &site).replace("{hours}", &hours.to_string())).color(warn_color(ui)).small());
+                        if ui.button(t(lang, "set.gen.timer_move")).clicked() {
+                            self.timer_status = match crate::headless::move_legacy_timer() {
+                                Ok(s) => {
+                                    self.legacy_timer = None;
+                                    self.cfg.general.auto_scan_hours = hours;
+                                    s
+                                }
+                                Err(e) => format!("{e:#}"),
+                            };
+                        }
+                    });
+                }
                 ui.label(RichText::new(t(lang, "set.gen.timer_hint")).weak().small());
             });
             ui.end_row();
@@ -3869,7 +3887,7 @@ pub(crate) const MODULE_FIELDS: &[(&str, &str)] = &[
 ];
 
 /// Example module for the help page (English source; translated with `tr`).
-pub(crate) const MODULE_EXAMPLE: &str = r#"# ~/.config/smc-m2-scanner/modules/maintenance-flag.toml
+pub(crate) const MODULE_EXAMPLE: &str = r#"# ~/.config/smcstylus-m2-scaner/modules/maintenance-flag.toml
 id = "maintenance-flag"
 version = "1.0.0"
 icon = "file-lock"

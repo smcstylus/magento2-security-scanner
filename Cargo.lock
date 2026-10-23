@@ -3118,8 +3118,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
-name = "smc-m2-scanner"
-version = "1.14.2"
+name = "smcstylus-m2-scaner"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "chrono",

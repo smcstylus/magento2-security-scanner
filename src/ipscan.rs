@@ -17,8 +17,22 @@ use std::net::IpAddr;
 
 /// How many log lines we fetch from the server for an IP (the rest are only counted).
 const MAX_LINES: usize = 20_000;
-const BLOCK_BEGIN: &str = "# BEGIN SMC-M2-SCANNER IP BLOCK";
-const BLOCK_END: &str = "# END SMC-M2-SCANNER IP BLOCK";
+const BLOCK_BEGIN: &str = "# BEGIN SMCSTYLUS-M2-SCANER IP BLOCK";
+const BLOCK_END: &str = "# END SMCSTYLUS-M2-SCANER IP BLOCK";
+/// The section marker written before 1.15.0: still recognised, so existing
+/// sections are listed and reported as stale; the confirmed update rewrites
+/// them with the new marker (nothing changes on the server automatically).
+const LEGACY_MARK: &str = "SMC-M2-SCANNER";
+
+/// A line with the pre-1.15.0 marker → the same line with the current one.
+fn current_marker(l: &str) -> std::borrow::Cow<'_, str> {
+    for kw in ["# BEGIN ", "# END "] {
+        if let Some(rest) = l.strip_prefix(kw).and_then(|r| r.strip_prefix(LEGACY_MARK)) {
+            return format!("{kw}SMCSTYLUS-M2-SCANER{rest}").into();
+        }
+    }
+    l.into()
+}
 
 /// Strict validation: everything that ends up in commands and in `.htaccess` passes through here.
 pub fn parse_ip(s: &str) -> Option<IpAddr> {
@@ -212,7 +226,7 @@ fn parse_block(htaccess: &str) -> Vec<String> {
     let mut inside = false;
     let mut ips = Vec::new();
     for l in htaccess.lines() {
-        let l = l.trim();
+        let l = current_marker(l.trim());
         if l.starts_with(BLOCK_BEGIN) {
             inside = true;
         } else if l.starts_with(BLOCK_END) {
@@ -256,7 +270,7 @@ fn regex_escape(ip: &str) -> String {
 }
 
 /// Rewrites the section in `.htaccess` with the new list. Copies beforehand to
-/// `~/.smc-m2-scanner/htaccess.prev` (outside the site), then checks
+/// `~/.smcstylus-m2-scaner/htaccess.prev` (outside the site), then checks
 /// the main page; if it answers 500 (bad syntax), it restores.
 pub fn set_blocked(site: &SiteProfile, ips: &[String]) -> Result<String> {
     for ip in ips {
@@ -287,11 +301,11 @@ fn pub_htaccess(site: &SiteProfile) -> String {
     format!("{}/pub/.htaccess", site.magento_root.trim_end_matches('/'))
 }
 
-/// Rewrites the managed section "# BEGIN SMC-M2-SCANNER <name>" in
+/// Rewrites the managed section "# BEGIN SMCSTYLUS-M2-SCANER <name>" in
 /// `.htaccess` and in `pub/.htaccess`: `pub/.htaccess` has its own
 /// «RewriteEngine on», which cancels the root rules for
 /// `/pub/index.php/…` (and it is the only one read when DocumentRoot is `pub/`).
-/// Copies in `~/.smc-m2-scanner/`, then the main page check; on 500
+/// Copies in `~/.smcstylus-m2-scaner/`, then the main page check; on 500
 /// (bad syntax) it restores the copies.
 fn write_section(site: &SiteProfile, name: &str, block: &str) -> Result<String> {
     let (file, pub_file) = (htaccess(site), pub_htaccess(site));
@@ -302,15 +316,15 @@ fn write_section(site: &SiteProfile, name: &str, block: &str) -> Result<String> 
         r#"set -e
 F={file}
 P={pub_file}
-mkdir -p "$HOME/.smc-m2-scanner"
-cp -p "$F" "$HOME/.smc-m2-scanner/htaccess.prev"
-if [ -f "$P" ]; then cp -p "$P" "$HOME/.smc-m2-scanner/pub.htaccess.prev"; else rm -f "$HOME/.smc-m2-scanner/pub.htaccess.prev"; fi
+mkdir -p "$HOME/.smcstylus-m2-scaner"
+cp -p "$F" "$HOME/.smcstylus-m2-scaner/htaccess.prev"
+if [ -f "$P" ]; then cp -p "$P" "$HOME/.smcstylus-m2-scaner/pub.htaccess.prev"; else rm -f "$HOME/.smcstylus-m2-scaner/pub.htaccess.prev"; fi
 {php} -r '
 $block = $argv[3]; $name = preg_quote($argv[4], "/");
 foreach ([$argv[1] => true, $argv[2] => false] as $f => $required) {{
   if (!$required && !is_file($f)) continue;
   $s = file_get_contents($f);
-  $s = preg_replace("/^# BEGIN SMC-M2-SCANNER $name.*?^# END SMC-M2-SCANNER $name\n?/ms", "", $s);
+  $s = preg_replace("/^# BEGIN (?:SMCSTYLUS-M2-SCANER|SMC-M2-SCANNER) $name.*?^# END (?:SMCSTYLUS-M2-SCANER|SMC-M2-SCANNER) $name\n?/ms", "", $s);
   if ($block !== "") {{
     if (!preg_match("/^[ \t]*RewriteEngine\s+on[ \t]*$/mi", $s, $m, PREG_OFFSET_CAPTURE)) {{
       if ($required) {{ fwrite(STDERR, "fara RewriteEngine on\n"); exit(1); }}
@@ -345,7 +359,7 @@ echo OK
         if code >= 500 {
             let _ = ssh.run_script(
                 &format!(
-                    "cp -p \"$HOME/.smc-m2-scanner/htaccess.prev\" {}; if [ -f \"$HOME/.smc-m2-scanner/pub.htaccess.prev\" ]; then cp -p \"$HOME/.smc-m2-scanner/pub.htaccess.prev\" {}; fi",
+                    "cp -p \"$HOME/.smcstylus-m2-scaner/htaccess.prev\" {}; if [ -f \"$HOME/.smcstylus-m2-scaner/pub.htaccess.prev\" ]; then cp -p \"$HOME/.smcstylus-m2-scaner/pub.htaccess.prev\" {}; fi",
                     shell_single_quote(&file),
                     shell_single_quote(&pub_file)
                 ),
@@ -358,8 +372,8 @@ echo OK
     Ok(String::new())
 }
 
-const ROUTE_BEGIN: &str = "# BEGIN SMC-M2-SCANNER ROUTE BLOCK";
-const ROUTE_END: &str = "# END SMC-M2-SCANNER ROUTE BLOCK";
+const ROUTE_BEGIN: &str = "# BEGIN SMCSTYLUS-M2-SCANER ROUTE BLOCK";
+const ROUTE_END: &str = "# END SMCSTYLUS-M2-SCANER ROUTE BLOCK";
 
 /// A blockable item: either a fragment (3–100 characters from letters, digits,
 /// / _ . -) searched anywhere in the request line, or an exact REST route
@@ -432,7 +446,7 @@ fn parse_routes(htaccess: &str) -> Vec<String> {
     let mut inside = false;
     let mut pending: Option<String> = None;
     let mut out = Vec::new();
-    for l in htaccess.lines().map(str::trim) {
+    for l in htaccess.lines().map(|l| current_marker(l.trim())) {
         if l.starts_with(ROUTE_BEGIN) {
             inside = true;
         } else if l.starts_with(ROUTE_END) {
@@ -489,14 +503,15 @@ fn section_text(htaccess: &str, begin: &str, end: &str) -> String {
     let mut inside = false;
     let mut out = String::new();
     for l in htaccess.lines().map(str::trim) {
-        if l.starts_with(begin) {
+        // an old marker counts as the section, but its text differs → stale
+        if current_marker(l).starts_with(begin) {
             inside = true;
         }
         if inside {
             out.push_str(l);
             out.push('\n');
         }
-        if l.starts_with(end) {
+        if current_marker(l).starts_with(end) {
             inside = false;
         }
     }
@@ -570,7 +585,7 @@ pub fn stale_section_names(site: &SiteProfile) -> Result<Vec<&'static str>> {
 /// Brings the managed sections to the current form (without changing what is
 /// blocked). Writes on the server: only from an explicit, confirmed user action
 /// (IP Scanner → "Update .htaccess blocks"). Each write goes through
-/// [`write_section`] (copy in `~/.smc-m2-scanner/`, site check, restore on 500).
+/// [`write_section`] (copy in `~/.smcstylus-m2-scaner/`, site check, restore on 500).
 /// Returns the names of the rewritten sections; nothing to do → empty list.
 pub fn refresh_sections(site: &SiteProfile) -> Result<Vec<&'static str>> {
     let raw = read_both(site)?;
@@ -651,6 +666,39 @@ mod tests {
         assert_eq!(stale.len(), 1);
         assert_eq!(stale[0].0, "ROUTE BLOCK");
         assert_eq!(stale[0].1, render_routes(&["POST /V1/customers".into()]));
+    }
+
+    /// Sections written before 1.15.0 (old marker): still listed, reported
+    /// stale, and the rewrite uses the new marker.
+    #[test]
+    fn legacy_marker_sections_are_read_and_reported() {
+        let ips = vec!["9.9.9.9".to_string()];
+        let routes = vec!["POST /V1/customers".to_string()];
+        let to_legacy = |b: String| b.replace("SMCSTYLUS-M2-SCANER", LEGACY_MARK);
+        let (ip_old, rt_old) = (to_legacy(render_block(&ips)), to_legacy(render_routes(&routes)));
+        assert!(ip_old.starts_with("# BEGIN SMC-M2-SCANNER IP BLOCK"));
+        let root = format!("RewriteEngine on\n{ip_old}{rt_old}");
+        assert_eq!(parse_block(&root), ips);
+        assert_eq!(parse_routes(&root), routes);
+        let stale = stale_sections(&root, None);
+        assert_eq!(stale.iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["IP BLOCK", "ROUTE BLOCK"]);
+        assert_eq!(stale[0].1, render_block(&ips));
+        assert!(stale[1].1.starts_with(ROUTE_BEGIN));
+        assert_eq!(current_marker("# END SMC-M2-SCANNER ROUTE BLOCK"), ROUTE_END);
+        assert_eq!(current_marker("RewriteEngine on"), "RewriteEngine on");
+    }
+
+    /// The PHP replacement removes old- and new-marker sections alike (runs
+    /// the same `preg_replace` with the local PHP CLI; skipped without one).
+    #[test]
+    fn php_rewrite_replaces_legacy_sections() {
+        let src = include_str!("ipscan.rs");
+        let re = src.lines().find(|l| l.contains("$s = preg_replace(\"/^# BEGIN")).expect("preg_replace").trim();
+        let old = render_block(&["9.9.9.9".into()]).replace("SMCSTYLUS-M2-SCANER", LEGACY_MARK);
+        let input = format!("RewriteEngine on\n{old}{}Options -Indexes\n", render_block(&["8.8.8.8".into()]));
+        let code = format!("$name = preg_quote($argv[1], \"/\"); $s = $argv[2]; {re} echo $s;");
+        let Ok(out) = std::process::Command::new("php").args(["-r", &code, "--", "IP BLOCK", &input]).output() else { return };
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "RewriteEngine on\nOptions -Indexes\n", "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

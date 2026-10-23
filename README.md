@@ -51,24 +51,24 @@
 
 ### Download (Ubuntu)
 
-Get the latest files from the [Releases page](https://github.com/smcstylus/magento2-security-scanner/releases) (`<v>` is the version, e.g. `1.14.2`). Both need only the OpenSSH client; no Rust.
+Get the ready-to-install files of the current version from [`dist/`](dist/) in this repository, or from the [Releases page](https://github.com/smcstylus/magento2-security-scanner/releases) (`<v>` is the version, e.g. `1.15.0`). Both need only the OpenSSH client; no Rust.
 
 **`.deb` package** (system-wide, shows up in the applications menu):
 
 ```bash
-sudo apt install ./smc-m2-scanner_<v>_amd64.deb
-sudo apt remove smc-m2-scanner      # uninstall
+sudo apt install ./smcstylus-m2-scaner_<v>_amd64.deb
+sudo apt remove smcstylus-m2-scaner      # uninstall
 ```
 
 **`.tar.gz` archive** (your user only, no root):
 
 ```bash
-tar xzf smc-m2-scanner-<v>-linux-x86_64.tar.gz
-cd smc-m2-scanner-<v>-linux-x86_64
+tar xzf smcstylus-m2-scaner-<v>-linux-x86_64.tar.gz
+cd smcstylus-m2-scaner-<v>-linux-x86_64
 ./install.sh                        # ./install.sh --uninstall to remove
 ```
 
-It installs the binary in `~/.local/bin`, the menu entry and the icons in `~/.local/share`. Check the downloads against `SHA256SUMS` with `sha256sum -c SHA256SUMS --ignore-missing`.
+It installs the binary in `~/.local/bin`, the menu entry and the icons in `~/.local/share`. Check the downloads against [`SHA256SUMS`](dist/SHA256SUMS) with `sha256sum -c SHA256SUMS --ignore-missing`.
 
 ### Build from source
 
@@ -95,7 +95,7 @@ cd magento2-security-scanner
 The script builds the release binary and installs, for your user only:
 
 - the binary in `~/.local/bin/SMCstylus-m2-scaner`;
-- the applications-menu entry `~/.local/share/applications/smc-m2-scanner.desktop`;
+- the applications-menu entry `~/.local/share/applications/smcstylus-m2-scaner.desktop`;
 - the icons in `~/.local/share/icons/hicolor/<size>/apps/`.
 
 If something is missing (Rust, the C toolchain) it prints the command to install it and stops. It warns when `~/.local/bin` is not on your `PATH` (the menu entry works either way). Start the app from the applications menu (**SMCstylus M2 Scaner**) or with `SMCstylus-m2-scaner`. Run `cargo test` for the unit tests.
@@ -109,10 +109,10 @@ install -m 755 target/release/SMCstylus-m2-scaner ~/.local/bin/
 
 # applications-menu entry and icons
 mkdir -p ~/.local/share/applications
-sed "s|^Exec=.*|Exec=$HOME/.local/bin/SMCstylus-m2-scaner|" assets/smc-m2-scanner.desktop \
-  > ~/.local/share/applications/smc-m2-scanner.desktop
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/SMCstylus-m2-scaner|" assets/smcstylus-m2-scaner.desktop \
+  > ~/.local/share/applications/smcstylus-m2-scaner.desktop
 for s in 32 64 192 512; do
-  install -Dm 644 assets/appicon_$s.png ~/.local/share/icons/hicolor/${s}x${s}/apps/smc-m2-scanner.png
+  install -Dm 644 assets/appicon_$s.png ~/.local/share/icons/hicolor/${s}x${s}/apps/smcstylus-m2-scaner.png
 done
 update-desktop-database ~/.local/share/applications
 ```
@@ -125,7 +125,7 @@ update-desktop-database ~/.local/share/applications
 packaging/linux/build.sh
 ```
 
-Builds the release binary and writes to `dist/` (not committed): `smc-m2-scanner_<v>_amd64.deb`, `smc-m2-scanner-<v>-linux-x86_64.tar.gz` and `SHA256SUMS`. Needs the build prerequisites above and `dpkg-deb` (Debian/Ubuntu). If `lintian` is installed (optional, `sudo apt install lintian`) the build checks the `.deb` with it and fails on errors.
+Builds the release binary and writes to `dist/`: `smcstylus-m2-scaner_<v>_amd64.deb`, `smcstylus-m2-scaner-<v>-linux-x86_64.tar.gz` and `SHA256SUMS`. Needs the build prerequisites above and `dpkg-deb` (Debian/Ubuntu). If `lintian` is installed (optional, `sudo apt install lintian`) the build checks the `.deb` with it and fails on errors.
 
 ### First run
 
@@ -142,12 +142,14 @@ AI providers are optional: everything except the chat works without them. To use
 
 ### Update
 
-Installed from a package: download the newer `.deb` and run `sudo apt install ./smc-m2-scanner_<v>_amd64.deb` again, or extract the newer `.tar.gz` and run its `./install.sh`. Built from source:
+Installed from a package: download the newer `.deb` and run `sudo apt install ./smcstylus-m2-scaner_<v>_amd64.deb` again, or extract the newer `.tar.gz` and run its `./install.sh`. Built from source:
 
 ```bash
 cd magento2-security-scanner
 git pull && ./scripts/install.sh
 ```
+
+Upgrading from a version before 1.15.0 (when the technical name changed to `smcstylus-m2-scaner`): at the first start the app moves your configuration and data folders to the new names, keeping everything (backups and the change journal included). The installers replace the old menu entry and icons, and the `.deb` replaces the old package. A scheduled scan installed by an older version keeps running; **Settings → General** shows it and moves it to the new name with one click. `.htaccess` sections written by older versions are still recognised and are updated from the IP Scanner, after confirmation.
 
 Your configuration and data are kept. If the app is running, restart it to use the new version.
 
@@ -155,7 +157,7 @@ Your configuration and data are kept. If the app is running, restart it to use t
 
 ### Panels
 
-- **Scans**: tick what you want and press *Run*. Results are grouped by severity, with the exact evidence and a "what can be done" text. *Export report* writes a Markdown file to `~/.local/share/smc-m2-scanner/reports/`.
+- **Scans**: tick what you want and press *Run*. Results are grouped by severity, with the exact evidence and a "what can be done" text. *Export report* writes a Markdown file to `~/.local/share/smcstylus-m2-scaner/reports/`.
 - **Chat**: the assistant can run scans, read from the server and query the database by itself. For any **change** it creates an *Action Card*: you see the exact commands and press *Approve* or *Reject*. Nothing runs without a click.
 
 <a href="media/readme/chat.png"><img src="media/readme/chat.png" alt="Chat panel with an Action Card awaiting approval" width="900"></a>
@@ -165,7 +167,7 @@ Your configuration and data are kept. If the app is running, restart it to use t
 - **IP Scanner**: the activity of an IP in the site's access logs (and archives), where it comes from, suspicious signals and recent requests; blocking/unblocking in `.htaccess` with a copy, verification and automatic restore. Any IP in a table links to this page. When a site is opened the app only checks whether the blocks it manages are in an older form that can be bypassed; if so it warns and shows **Update .htaccess blocks** here, which rewrites them only after you confirm.
 - **Cache Management**: the same page as in the Magento admin: the cache types with their state (ENABLED / DISABLED / INVALIDATED), Refresh / Enable / Disable on the ticked ones, Flush Magento Cache, Flush Cache Storage and the additional flushes (images, JS/CSS, static files), with an explanation of each button and its impact.
 - **AI texts** and **Reviews**: see below.
-- **Journal**: what happened in the session; the full file is in `~/.local/share/smc-m2-scanner/logs/`.
+- **Journal**: what happened in the session; the full file is in `~/.local/share/smcstylus-m2-scaner/logs/`.
 - **Settings**: sites (SSH), AI providers, folders, general. They open from the icon in the sidebar footer, next to Help, About and the theme switch. For each site, *Test connection* checks SSH, Magento root, PHP, `env.php` and the database, and shows where it stops.
 
 <a href="media/readme/settings-sites.png"><img src="media/readme/settings-sites.png" alt="Settings: site profile with Test connection result" width="900"></a>
@@ -254,8 +256,8 @@ shows the exact changes before writing. Template texts are not cleaned
 automatically; they are fixed by hand.
 
 Before any write a local backup of the rows is made
-(`~/.local/share/smc-m2-scanner/backups/`, permissions 600), and every change
-goes into the journal in `~/.local/share/smc-m2-scanner/journal/`. The write is
+(`~/.local/share/smcstylus-m2-scaner/backups/`, permissions 600), and every change
+goes into the journal in `~/.local/share/smcstylus-m2-scaner/journal/`. The write is
 guarded: if the value changed between the scan and the approval (different
 `MD5`), nothing is written. The affected Magento cache is invalidated
 automatically after the write (products, categories, CMS pages and blocks,
@@ -269,7 +271,7 @@ the application wrote; if it was edited in the meantime (e.g. from the admin),
 the restore refuses with a message and touches nothing.
 
 The pattern catalog is built into the application and is extended from
-`~/.config/smc-m2-scanner/ai-patterns.toml` (the same `id` replaces a pattern,
+`~/.config/smcstylus-m2-scaner/ai-patterns.toml` (the same `id` replaces a pattern,
 a new `id` is added). Example:
 
 ```toml
@@ -345,7 +347,7 @@ Magento tables). The **History** tab lists the actions, newest first;
 reviews have dependent tables deeper than the known ones, the application
 **refuses** the action instead of risking an incomplete restore.
 
-The rules are extended from `~/.config/smc-m2-scanner/review-rules.toml` (the
+The rules are extended from `~/.config/smcstylus-m2-scaner/review-rules.toml` (the
 same `id` replaces the rule, a new `id` is added; the thresholds in
 `[settings]` are overridden individually). The regex applies to the text in
 lowercase, without diacritics. Example:
@@ -387,13 +389,13 @@ application, the rows that appeared since the previous run carry the **NEW**
 label.
 
 Before any SQL remediation (UPDATE/DELETE) the touched rows are saved in
-`~/.local/share/smc-m2-scanner/backups/` as `REPLACE INTO`, and the result
+`~/.local/share/smcstylus-m2-scaner/backups/` as `REPLACE INTO`, and the result
 window has a **Restore** button.
 
 ### New modules without recompiling
 
 A module = one TOML file. The shipped ones are built into the binary; yours go
-in `~/.config/smc-m2-scanner/modules/` and are loaded at startup or with the
+in `~/.config/smcstylus-m2-scaner/modules/` and are loaded at startup or with the
 *Reload modules* button. The AI assistant can write new modules there by
 itself (the `write_module` tool).
 
@@ -481,13 +483,13 @@ button saves the choice as the default.
 | `openrouter`, `openai-compatible`, `ollama`, … | API key (not Ollama) | ✓ |
 
 Keys written as `env:NAME` are looked up in the environment, then in
-`~/.config/smc-m2-scanner/env`, then in **`~/.wpa/env`** — so the ones already
+`~/.config/smcstylus-m2-scaner/env`, then in **`~/.wpa/env`** — so the ones already
 configured for wpa work directly.
 
 #### How fresh the lists are
 
 The **models** are downloaded from the provider and kept in
-`~/.local/share/smc-m2-scanner/models-cache.json` with the download date. At
+`~/.local/share/smcstylus-m2-scaner/models-cache.json` with the download date. At
 startup they are shown from the cache (instantly), and if the list is older
 than **24 hours** it refreshes itself in the background, for the active
 provider. The ⟳ button forces a new download at any time.
@@ -495,7 +497,7 @@ provider. The ⟳ button forces a new download at any time.
 The **service catalog** (the 14 endpoints) is in the binary, because there is
 no official feed to download it from. So you do not depend on a new release
 when a service appears or an address changes, you can add or replace entries in
-`~/.config/smc-m2-scanner/providers.toml` (a commented template is in
+`~/.config/smcstylus-m2-scaner/providers.toml` (a commented template is in
 `assets/providers.example.toml`):
 
 ```toml
@@ -524,18 +526,18 @@ The sites are production, so:
 
 | What | Where |
 | --- | --- |
-| Main settings and site profiles | `~/.config/smc-m2-scanner/config.toml` (written with `600` permissions) |
-| API keys (`env:NAME` references) | environment, then `~/.config/smc-m2-scanner/env`, then `~/.wpa/env` |
-| AI provider catalog additions | `~/.config/smc-m2-scanner/providers.toml` (template: `assets/providers.example.toml`) |
-| AI-text patterns (override/extend) | `~/.config/smc-m2-scanner/ai-patterns.toml` |
-| Review rules (override/extend) | `~/.config/smc-m2-scanner/review-rules.toml` |
-| Your own scan modules | `~/.config/smc-m2-scanner/modules/` |
+| Main settings and site profiles | `~/.config/smcstylus-m2-scaner/config.toml` (written with `600` permissions) |
+| API keys (`env:NAME` references) | environment, then `~/.config/smcstylus-m2-scaner/env`, then `~/.wpa/env` |
+| AI provider catalog additions | `~/.config/smcstylus-m2-scaner/providers.toml` (template: `assets/providers.example.toml`) |
+| AI-text patterns (override/extend) | `~/.config/smcstylus-m2-scaner/ai-patterns.toml` |
+| Review rules (override/extend) | `~/.config/smcstylus-m2-scaner/review-rules.toml` |
+| Your own scan modules | `~/.config/smcstylus-m2-scaner/modules/` |
 
 Site profiles (hosts, `sql_host`, `docker:` hosts) are described under *Site profiles* above. In the pattern and rule files `label` is the English text and `label_ro` its Romanian translation. The shipped defaults are `assets/ai-patterns.toml` and `assets/review-rules.toml`.
 
 ## Uninstall
 
-`.deb`: `sudo apt remove smc-m2-scanner`. `.tar.gz` or source install:
+`.deb`: `sudo apt remove smcstylus-m2-scaner`. `.tar.gz` or source install:
 
 ```bash
 ./install.sh --uninstall            # or ./scripts/install.sh --uninstall from a source checkout
@@ -544,23 +546,23 @@ Site profiles (hosts, `sql_host`, `docker:` hosts) are described under *Site pro
 It removes the binary, the menu entry and the icons only — never your configuration or data. To remove those too:
 
 ```bash
-rm -rf ~/.config/smc-m2-scanner
+rm -rf ~/.config/smcstylus-m2-scaner
 ```
 
-- `~/.local/share/smc-m2-scanner/` holds reports, logs, **backups and the change journal**: the restore points for cleaned texts, reviews and SQL fixes. Delete it only when you no longer need to restore anything.
-- If you enabled the scheduled scan, turn it off first in Settings → General, or run `systemctl --user disable --now smc-m2-scanner-scan.timer` and remove the `smc-m2-scanner-scan.*` units from `~/.config/systemd/user/`.
-- On the audited servers the IP Scanner keeps `.htaccess` copies in `~/.smc-m2-scanner/`; remove that folder if you no longer need them.
+- `~/.local/share/smcstylus-m2-scaner/` holds reports, logs, **backups and the change journal**: the restore points for cleaned texts, reviews and SQL fixes. Delete it only when you no longer need to restore anything.
+- If you enabled the scheduled scan, turn it off first in Settings → General, or run `systemctl --user disable --now smcstylus-m2-scaner-scan.timer` and remove the `smcstylus-m2-scaner-scan.*` units from `~/.config/systemd/user/`.
+- On the audited servers the IP Scanner keeps `.htaccess` copies in `~/.smcstylus-m2-scaner/` (copies made before 1.15.0 stay in the folder with the app's previous name, next to it); remove them if you no longer need them.
 
 ## Where things are
 
 | What | Path |
 | --- | --- |
 | Binary | `~/.local/bin/SMCstylus-m2-scaner` |
-| Configuration | `~/.config/smc-m2-scanner/` |
-| Reports, logs, backups, journal, model cache | `~/.local/share/smc-m2-scanner/` |
-| Server-side `.htaccess` copies | `~/.smc-m2-scanner/` on the server |
+| Configuration | `~/.config/smcstylus-m2-scaner/` |
+| Reports, logs, backups, journal, model cache | `~/.local/share/smcstylus-m2-scaner/` |
+| Server-side `.htaccess` copies | `~/.smcstylus-m2-scaner/` on the server |
 
-Command line: `SMCstylus-m2-scaner --scan <site>` runs all scans for a configured site without opening the window (this is what the scheduled scan calls).
+Command line: `SMCstylus-m2-scaner --scan <site>` (or `smcstylus-m2-scaner --scan <site>`) runs all scans for a configured site without opening the window (this is what the scheduled scan calls); `--version` prints the version.
 
 ## Links
 

@@ -45,7 +45,7 @@ Câte un rând pe tip de sondare: tokenul din coloana a treia e fragmentul exact
 customer/address_file/upload: e endpointul anonim folosit doar de atributele de adresă ale clienților de tip fișier/imagine (Stores > Attributes > Customer Address, cu tipul File sau Image). Dacă magazinul nu are un astfel de atribut (modulul upload-validators arată folderul pub/media/customer_address cu «Folosit de» = nimic), blocarea nu strică nimic; dacă are, clienții nu mai pot atașa acel fișier la o adresă — atunci lasă ruta deschisă și protejeaz-o altfel (validatoare de upload, patch Magento).
 magento_version: e pagina publică /magento_version, care doar afișează versiunea Magento; nimic din magazin nu o folosește, deci blocarea e întotdeauna sigură.
 template_styles: e un parametru care apare doar în cererile de exploatare CosmicSting (CVE-2024-34102); nicio cerere legitimă din magazin, admin, REST sau GraphQL nu îl folosește, deci blocarea e întotdeauna sigură. Nu acoperă sondările care folosesc doar styles[ / styles%5B; protecția reală rămâne patch-ul Magento.
-Deblocare: pagina IP Scanner gestionează doar IP-urile; pentru o rută, șterge linia ei din secțiunea «# BEGIN SMC-M2-SCANNER ROUTE BLOCK» a fișierului .htaccess al site-ului. După blocare, verifică printr-o cerere web că ruta răspunde 403.
+Deblocare: pagina IP Scanner gestionează doar IP-urile; pentru o rută, șterge linia ei din secțiunea «# BEGIN SMCSTYLUS-M2-SCANER ROUTE BLOCK» a fișierului .htaccess al site-ului. După blocare, verifică printr-o cerere web că ruta răspunde 403.
 """
 header = "Marcaj | Tip | Rută (token) | Cereri | Blocată"
 fix_label = "Blochează ruta"

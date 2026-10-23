@@ -154,7 +154,7 @@ One row per probe type: the token in the third column is the exact fragment the 
 customer/address_file/upload: the anonymous endpoint used only by customer address attributes of type file/image (Stores > Attributes > Customer Address, with input type File or Image). If the store has no such attribute (the upload-validators module shows the pub/media/customer_address folder with «Used by» = nothing), blocking breaks nothing; if it has one, customers can no longer attach that file to an address — then leave the route open and protect it another way (upload validators, Magento patch).
 magento_version: the public /magento_version page, which only prints the Magento version; nothing in the store uses it, so blocking is always safe.
 template_styles: a parameter that only appears in CosmicSting (CVE-2024-34102) exploit requests; no legitimate storefront, admin, REST or GraphQL request uses it, so blocking is always safe. It does not cover the probes that only use styles[ / styles%5B; the real protection remains the Magento patch.
-Unblocking: the IP Scanner page only manages IPs; for a route, remove its line from the «# BEGIN SMC-M2-SCANNER ROUTE BLOCK» section of the site's .htaccess. After blocking, check with a web request that the route returns 403.
+Unblocking: the IP Scanner page only manages IPs; for a route, remove its line from the «# BEGIN SMCSTYLUS-M2-SCANER ROUTE BLOCK» section of the site's .htaccess. After blocking, check with a web request that the route returns 403.
 """
 
 [[rule]]
