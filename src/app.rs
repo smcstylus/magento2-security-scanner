@@ -124,6 +124,9 @@ pub enum UiMsg {
     IpGeo { ip: String, res: Result<crate::ipscan::GeoInfo, String> },
     IpBlocked(Result<Vec<String>, String>),
     IpBlockDone(Result<String, String>),
+    /// The managed .htaccess sections in an older form (read-only check).
+    HtaccessStale { site: String, names: Vec<&'static str> },
+    HtaccessUpdated { site: String, res: Result<Vec<&'static str>, String> },
     FixDone { scan_id: String, ok: bool, output: String, backup: Option<std::path::PathBuf> },
     SiteInfo { site: String, res: Result<crate::siteinfo::SiteInfo, String> },
     CacheTypes(Result<Vec<crate::cache::CacheType>, String>),
@@ -224,6 +227,10 @@ pub struct App {
     /// Pending confirmation: (ip, true=block / false=unblock).
     ip_confirm: Option<(String, bool)>,
     ip_error: Option<String>,
+    /// (site, sections in an older form) from the check made when the site was opened.
+    htaccess_stale: Option<(String, Vec<&'static str>)>,
+    /// "Update .htaccess blocks" pressed, awaiting confirmation.
+    htaccess_confirm: bool,
     /// Fix awaiting confirmation.
     fix_confirm: Option<FixAsk>,
     /// The value entered for {input} in the confirmation window.
@@ -354,6 +361,8 @@ impl App {
             ip_busy: false,
             ip_confirm: None,
             ip_error: None,
+            htaccess_stale: None,
+            htaccess_confirm: false,
             fix_confirm: None,
             fix_input: String::new(),
             bot_emails: crate::botlist::load(),
@@ -467,17 +476,15 @@ impl App {
             let reachable = res.is_ok();
             let _ = tx.send(UiMsg::SiteInfo { site: site.name.clone(), res });
             egui_ctx.request_repaint();
-            // Blocks written by older versions are brought to the current form.
+            // Read-only: blocks written by older versions (bypassable) are only
+            // reported; the rewrite is the confirmed button on the IP Scanner.
             if reachable {
-                let msg = match crate::ipscan::refresh_sections(&site) {
-                    Ok(done) if done.is_empty() => None,
-                    Ok(done) => Some(format!("{}: {}", tr(".htaccess updated"), done.join(", "))),
-                    Err(e) => Some(format!("{}: {e:#}", tr("updating the .htaccess blocks failed"))),
+                let msg = match crate::ipscan::stale_section_names(&site) {
+                    Ok(names) => UiMsg::HtaccessStale { site: site.name.clone(), names },
+                    Err(e) => UiMsg::Log(format!("[{}] {}: {e:#}", site.name, tr("checking the .htaccess blocks failed"))),
                 };
-                if let Some(m) = msg {
-                    let _ = tx.send(UiMsg::Log(format!("[{}] {m}", site.name)));
-                    egui_ctx.request_repaint();
-                }
+                let _ = tx.send(msg);
+                egui_ctx.request_repaint();
             }
         });
     }
@@ -535,6 +542,20 @@ impl App {
         let (tx, egui_ctx) = (self.tx.clone(), ctx_egui.clone());
         std::thread::spawn(move || {
             let _ = tx.send(UiMsg::IpBlockDone(crate::ipscan::set_blocked(&site, &list).map_err(|e| format!("{e:#}"))));
+            egui_ctx.request_repaint();
+        });
+    }
+
+    /// Brings the managed .htaccess sections to the current form — only after
+    /// the confirmation on the IP Scanner; same backup and site check as a block.
+    fn apply_htaccess_update(&mut self, ctx_egui: &egui::Context) {
+        let Some(site) = self.site().cloned() else { return };
+        self.ip_busy = true;
+        self.log(format!("[{}] {}", site.name, t(self.lang(), "ip.stale_update")));
+        let (tx, egui_ctx) = (self.tx.clone(), ctx_egui.clone());
+        std::thread::spawn(move || {
+            let res = crate::ipscan::refresh_sections(&site).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(UiMsg::HtaccessUpdated { site: site.name.clone(), res });
             egui_ctx.request_repaint();
         });
     }
@@ -680,7 +701,7 @@ impl App {
         self.persist();
     }
 
-    fn drain_messages(&mut self) {
+    fn drain_messages(&mut self, ctx_egui: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 UiMsg::Log(l) => self.log(l),
@@ -833,6 +854,35 @@ impl App {
                         }
                     }
                     self.ip_blocked = None; // re-reads the real state
+                }
+                UiMsg::HtaccessStale { site, names } => {
+                    if !names.is_empty() {
+                        let m = format!("{}: {}", tr("WARNING: the .htaccess blocks are in an older form that can be bypassed — update them from the IP Scanner"), names.join(", "));
+                        self.log(format!("[{site}] {m}"));
+                        self.toast(ctx_egui, m);
+                    }
+                    self.htaccess_confirm = false;
+                    self.htaccess_stale = Some((site, names));
+                }
+                UiMsg::HtaccessUpdated { site, res } => {
+                    self.ip_busy = false;
+                    match res {
+                        Ok(done) => {
+                            self.ip_error = None;
+                            self.log(format!("{}: {}", tr(".htaccess updated"), done.join(", ")));
+                            if let Some((s, names)) = &mut self.htaccess_stale {
+                                if *s == site {
+                                    names.clear();
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let m = format!("{}: {e}", tr("updating the .htaccess blocks failed"));
+                            self.log(m.clone());
+                            self.ip_error = Some(m);
+                        }
+                    }
+                    self.ip_blocked = None;
                 }
                 UiMsg::SiteTest { site, ok, report } => {
                     if self.site_testing.as_deref() == Some(site.as_str()) {
@@ -1727,6 +1777,11 @@ impl App {
         let mut ask: Option<(String, bool)> = None;
         let mut confirm: Option<(String, bool)> = None;
         let mut cancel = false;
+        let (mut ask_update, mut do_update) = (false, false);
+        let stale: Vec<&'static str> = match &self.htaccess_stale {
+            Some((s, v)) if *s == site_name => v.clone(),
+            _ => Vec::new(),
+        };
 
         // --- search
         ui.add_space(4.0);
@@ -1749,6 +1804,32 @@ impl App {
         ui.separator();
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // --- managed .htaccess sections in an older form: reported, updated only on confirmation
+            if !stale.is_empty() {
+                let sections = stale.join(", ");
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.colored_label(warn_color(ui), format!("{} {}", ri::WARN, t(lang, "ip.stale_notice").replace("{sections}", &sections)));
+                    if self.ip_busy {
+                        ui.spinner();
+                    } else if self.htaccess_confirm {
+                        ui.label(t(lang, "ip.confirm_stale").replace("{sections}", &sections).replace("{site}", &site_name));
+                        ui.horizontal(|ui| {
+                            if ui.button(t(lang, "ip.yes")).clicked() {
+                                do_update = true;
+                            }
+                            if ui.button(t(lang, "ip.cancel")).clicked() {
+                                self.htaccess_confirm = false;
+                            }
+                        });
+                    } else {
+                        let b = egui::Button::new(RichText::new(t(lang, "ip.stale_update")).color(Color32::from_rgb(10, 10, 10)).strong()).fill(warn_color(ui));
+                        if ui.add(b).clicked() {
+                            ask_update = true;
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+            }
             if let Some(e) = &self.ip_error {
                 ui.colored_label(err_color(ui), format!("{} {e}", ri::WARN));
             }
@@ -1893,6 +1974,13 @@ impl App {
             }
         });
 
+        if ask_update {
+            self.htaccess_confirm = true;
+        }
+        if do_update {
+            self.htaccess_confirm = false;
+            self.apply_htaccess_update(ctx_egui);
+        }
         if let Some(a) = ask {
             self.ip_confirm = Some(a);
         }
@@ -2974,7 +3062,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::i18n::set_current(self.lang());
-        self.drain_messages();
+        self.drain_messages(ctx);
         self.refresh_models_if_stale(ctx);
 
         // the sidebar has its own background, distinct from the main panel

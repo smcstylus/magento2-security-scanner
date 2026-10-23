@@ -528,24 +528,53 @@ fn stale_sections(root: &str, pub_ht: Option<&str>) -> Vec<(&'static str, String
     out
 }
 
-/// Brings the managed sections to the current form (without changing what is
-/// blocked). Returns the names of the rewritten sections; nothing to do → empty list.
-pub fn refresh_sections(site: &SiteProfile) -> Result<Vec<&'static str>> {
-    let out = Ssh::from_profile(site).exec(
-        &format!(
-            "cat {}; if [ -f {p} ]; then echo '{PUB_MARK}'; cat {p}; fi",
-            shell_single_quote(&htaccess(site)),
-            p = shell_single_quote(&pub_htaccess(site))
-        ),
-        30,
-    )?;
+/// The command that prints `.htaccess` and, if it exists, `pub/.htaccess`
+/// after a marker. Reading only: `cat`, `echo`, `[ -f ]`.
+fn read_both_cmd(site: &SiteProfile) -> String {
+    format!(
+        "cat {}; if [ -f {p} ]; then echo '{PUB_MARK}'; cat {p}; fi",
+        shell_single_quote(&htaccess(site)),
+        p = shell_single_quote(&pub_htaccess(site))
+    )
+}
+
+fn read_both(site: &SiteProfile) -> Result<String> {
+    let out = Ssh::from_profile(site).exec(&read_both_cmd(site), 30)?;
     if out.status != 0 {
         bail!("{}: {}", tr("cannot read .htaccess"), out.stderr.trim());
     }
-    let (root, pub_ht) = match out.stdout.split_once(&format!("{PUB_MARK}\n")) {
+    Ok(out.stdout)
+}
+
+/// The output of [`read_both_cmd`] → (root `.htaccess`, `pub/.htaccess`).
+fn split_both(raw: &str) -> (&str, Option<&str>) {
+    match raw.split_once(&format!("{PUB_MARK}\n")) {
         Some((r, p)) => (r, Some(p)),
-        None => (out.stdout.as_str(), None),
-    };
+        None => (raw, None),
+    }
+}
+
+/// The names of the stale sections in the output of [`read_both_cmd`]. Pure:
+/// it decides, it never writes.
+fn stale_names(raw: &str) -> Vec<&'static str> {
+    let (root, pub_ht) = split_both(raw);
+    stale_sections(root, pub_ht).into_iter().map(|(n, _)| n).collect()
+}
+
+/// Which managed sections are in an older (bypassable) form. READ-ONLY: this
+/// is what opening a site and the scheduled run use — they only report it.
+pub fn stale_section_names(site: &SiteProfile) -> Result<Vec<&'static str>> {
+    Ok(stale_names(&read_both(site)?))
+}
+
+/// Brings the managed sections to the current form (without changing what is
+/// blocked). Writes on the server: only from an explicit, confirmed user action
+/// (IP Scanner → "Update .htaccess blocks"). Each write goes through
+/// [`write_section`] (copy in `~/.smc-m2-scanner/`, site check, restore on 500).
+/// Returns the names of the rewritten sections; nothing to do → empty list.
+pub fn refresh_sections(site: &SiteProfile) -> Result<Vec<&'static str>> {
+    let raw = read_both(site)?;
+    let (root, pub_ht) = split_both(&raw);
     let mut done = Vec::new();
     for (name, block) in stale_sections(root, pub_ht) {
         write_section(site, name, &block)?;
@@ -622,6 +651,48 @@ mod tests {
         assert_eq!(stale.len(), 1);
         assert_eq!(stale[0].0, "ROUTE BLOCK");
         assert_eq!(stale[0].1, render_routes(&["POST /V1/customers".into()]));
+    }
+
+    #[test]
+    fn stale_check_is_read_only() {
+        let fresh_ips = render_block(&["9.9.9.9".into()]);
+        let old_routes = format!(
+            "{ROUTE_BEGIN} — managed by SMCstylus M2 Scaner\n# route: POST /V1/customers\nRewriteCond %{{THE_REQUEST}} ^POST\\s/+rest/V1/customers [NC]\nRewriteRule .* - [F,L]\n{ROUTE_END}\n"
+        );
+        // root only, old route section → only ROUTE BLOCK is reported
+        assert_eq!(stale_names(&format!("RewriteEngine on\n{fresh_ips}{old_routes}")), ["ROUTE BLOCK"]);
+        // up to date in root, missing from pub/.htaccess → reported
+        let root = format!("RewriteEngine on\n{fresh_ips}");
+        assert_eq!(stale_names(&format!("{root}{PUB_MARK}\n  RewriteEngine On\n")), ["IP BLOCK"]);
+        assert!(stale_names(&format!("{root}{PUB_MARK}\nRewriteEngine on\n{fresh_ips}")).is_empty());
+        assert!(stale_names("RewriteEngine on\n").is_empty());
+        // the remote command of the check only reads: no copy, redirect, php, removal
+        let site = crate::journal::profile("t", "h", "/home/u/public_html");
+        let cmd = read_both_cmd(&site);
+        assert!(cmd.starts_with("cat '/home/u/public_html/.htaccess'"));
+        for w in ["cp ", "mv ", "rm ", ">", "php", "tee", "sed", "chmod", "file_put_contents"] {
+            assert!(!cmd.contains(w), "write token {w:?} in {cmd}");
+        }
+    }
+
+    /// Opening a site and the scheduled run only check; the write
+    /// (`refresh_sections`) belongs to the confirmed button on the IP Scanner.
+    #[test]
+    fn site_open_and_headless_never_write_htaccess() {
+        let body = |src: &'static str, start: &str| -> &'static str {
+            let from = src.find(start).expect(start);
+            let rest = &src[from..];
+            &rest[..rest[1..].find("\n    fn ").or_else(|| rest[1..].find("\nfn ")).map_or(rest.len(), |i| i + 1)]
+        };
+        for (name, f) in [
+            ("app.rs refresh_site_info", body(include_str!("app.rs"), "fn refresh_site_info")),
+            ("headless.rs run", body(include_str!("headless.rs"), "pub fn run(")),
+        ] {
+            assert!(f.contains("stale_section_names"), "{name} must check the .htaccess blocks");
+            for w in ["refresh_sections", "set_blocked", "write_section"] {
+                assert!(!f.contains(w), "{name} calls {w}");
+            }
+        }
     }
 
     #[test]

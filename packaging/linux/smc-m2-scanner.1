@@ -1,0 +1,50 @@
+.TH SMC-M2-SCANNER 1 "October 2026" "SMCstylus M2 Scaner" "User Commands"
+.SH NAME
+smc-m2-scanner \- Magento 2 security audit over SSH, with an AI assistant
+.SH SYNOPSIS
+.B smc-m2-scanner
+.br
+.B smc-m2-scanner \-\-scan
+.RI [ site ]
+.SH DESCRIPTION
+.B smc-m2-scanner
+is a desktop application that audits Magento 2 shops over SSH: security scans,
+AI-text and review clean-up, and a guarded AI assistant.
+Scans only read; anything that writes asks for confirmation first.
+.PP
+Without arguments it opens the graphical application.
+The command is also installed as
+.BR SMCstylus-m2-scaner .
+.SH OPTIONS
+.TP
+.BR \-\-scan " [" \fIsite\fR ]
+Run the scans headless, without opening a window, for scheduled runs (for
+example from a systemd timer). Prints the serious findings and does not
+change anything on the server. If
+.I site
+is given, only that configured site is scanned.
+.PP
+Exit status of
+.BR \-\-scan :
+0 when nothing new and serious was found, 2 when there are new critical or
+high results, 1 on error.
+.SH FILES
+.TP
+.I ~/.config/smc-m2-scanner/config.toml
+Configuration: sites, SSH hosts and preferences.
+.TP
+.I ~/.config/smc-m2-scanner/env
+Optional environment-style file with secrets referenced as
+.BR env: NAME .
+.TP
+.I ~/.local/share/smc-m2-scanner/
+Data: history, logs (\fIlogs/\fR) and exported reports (\fIreports/\fR).
+.SH SEE ALSO
+.BR ssh (1),
+.BR ssh_config (5)
+.PP
+Documentation: https://github.com/smcstylus/magento2-security-scanner
+.SH AUTHOR
+Mihai Calin Simion <simion.mihai.calin@gmail.com>, https://smcstylus.com
+.SH LICENSE
+MIT. See /usr/share/doc/smc-m2-scanner/copyright.

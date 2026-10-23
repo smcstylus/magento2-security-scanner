@@ -27,10 +27,11 @@ pub fn run(site_name: Option<&str>) -> Result<i32> {
         Some(n) => cfg.sites.iter().find(|s| s.name == n).cloned().with_context(|| format!("{}: {n}", tr("unknown site")))?,
         None => cfg.sites.first().cloned().context(tr("no site in the configuration"))?,
     };
-    match crate::ipscan::refresh_sections(&site) {
-        Ok(done) if !done.is_empty() => println!("{}: {}", tr(".htaccess updated"), done.join(", ")),
+    // Read-only: an older form is reported, never rewritten from here.
+    match crate::ipscan::stale_section_names(&site) {
+        Ok(stale) if !stale.is_empty() => println!("{}: {}", tr("WARNING: the .htaccess blocks are in an older form that can be bypassed — update them from the IP Scanner"), stale.join(", ")),
         Ok(_) => {}
-        Err(e) => eprintln!("{}: {e:#}", tr("updating the .htaccess blocks failed")),
+        Err(e) => eprintln!("{}: {e:#}", tr("checking the .htaccess blocks failed")),
     }
     let ctx = ScanCtx::with_lang(site.clone(), cfg.general.lang);
     let mut history = crate::history::load();

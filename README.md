@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/readme/logo-light.svg">
-  <img src="media/readme/logo.svg" alt="SMCstylus M2 Scaner" width="72">
-</picture>
+<img src="assets/appicon_192.png" alt="SMCstylus M2 Scaner" width="96">
 
 # SMCstylus M2 Scaner
 
@@ -52,23 +49,107 @@
 
 ## Install
 
-From source:
+### Download (Ubuntu)
+
+Get the latest files from the [Releases page](https://github.com/smcstylus/magento2-security-scanner/releases) (`<v>` is the version, e.g. `1.14.2`). Both need only the OpenSSH client; no Rust.
+
+**`.deb` package** (system-wide, shows up in the applications menu):
+
+```bash
+sudo apt install ./smc-m2-scanner_<v>_amd64.deb
+sudo apt remove smc-m2-scanner      # uninstall
+```
+
+**`.tar.gz` archive** (your user only, no root):
+
+```bash
+tar xzf smc-m2-scanner-<v>-linux-x86_64.tar.gz
+cd smc-m2-scanner-<v>-linux-x86_64
+./install.sh                        # ./install.sh --uninstall to remove
+```
+
+It installs the binary in `~/.local/bin`, the menu entry and the icons in `~/.local/share`. Check the downloads against `SHA256SUMS` with `sha256sum -c SHA256SUMS --ignore-missing`.
+
+### Build from source
+
+#### Prerequisites
+
+On a fresh Ubuntu 24.04 desktop:
+
+```bash
+sudo apt install build-essential pkg-config git openssh-client
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source ~/.cargo/env
+```
+
+The second line installs Rust through rustup (accept the default installation). Skip it if `cargo --version` already works.
+
+#### Install
 
 ```bash
 git clone https://github.com/smcstylus/magento2-security-scanner.git
 cd magento2-security-scanner
+./scripts/install.sh
+```
+
+The script builds the release binary and installs, for your user only:
+
+- the binary in `~/.local/bin/SMCstylus-m2-scaner`;
+- the applications-menu entry `~/.local/share/applications/smc-m2-scanner.desktop`;
+- the icons in `~/.local/share/icons/hicolor/<size>/apps/`.
+
+If something is missing (Rust, the C toolchain) it prints the command to install it and stops. It warns when `~/.local/bin` is not on your `PATH` (the menu entry works either way). Start the app from the applications menu (**SMCstylus M2 Scaner**) or with `SMCstylus-m2-scaner`. Run `cargo test` for the unit tests.
+
+<details>
+<summary>Manual install</summary>
+
+```bash
 cargo build --release
 install -m 755 target/release/SMCstylus-m2-scaner ~/.local/bin/
 
 # applications-menu entry and icons
-install -Dm 644 assets/smc-m2-scanner.desktop ~/.local/share/applications/smc-m2-scanner.desktop
+mkdir -p ~/.local/share/applications
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/SMCstylus-m2-scaner|" assets/smc-m2-scanner.desktop \
+  > ~/.local/share/applications/smc-m2-scanner.desktop
 for s in 32 64 192 512; do
   install -Dm 644 assets/appicon_$s.png ~/.local/share/icons/hicolor/${s}x${s}/apps/smc-m2-scanner.png
 done
 update-desktop-database ~/.local/share/applications
 ```
 
-Start it from the applications menu (**SMCstylus M2 Scaner**) or with `SMCstylus-m2-scaner`. Run `cargo test` for the unit tests.
+</details>
+
+### Build the packages
+
+```bash
+packaging/linux/build.sh
+```
+
+Builds the release binary and writes to `dist/` (not committed): `smc-m2-scanner_<v>_amd64.deb`, `smc-m2-scanner-<v>-linux-x86_64.tar.gz` and `SHA256SUMS`. Needs the build prerequisites above and `dpkg-deb` (Debian/Ubuntu). If `lintian` is installed (optional, `sudo apt install lintian`) the build checks the `.deb` with it and fails on errors.
+
+### First run
+
+1. Open **Settings** (gear icon in the sidebar footer) → **Sites** → **+ add site**.
+2. **SSH host**: pick an alias from `~/.ssh/config`, or choose *manual* and type `user@host`.
+3. **Magento root**: the folder that holds `app/etc/env.php`, e.g. `/home/user/public_html`.
+4. **PHP binary**: `php`, or the full path when the server has several versions (on cPanel: `/opt/cpanel/ea-php82/root/usr/bin/php`).
+5. Optional: **SQL host** when the database runs on another server or in a container (see *Site profiles* below), **Access logs** for the IP Scanner, a **private key** to force a specific one.
+6. Press **Test connection**: it checks SSH, the Magento root, PHP, `env.php` and the database, and shows where it stops.
+
+The SSH access the server needs: a shell account that owns (or can read) the Magento files and logs in **with a key, without a password prompt** (the app runs `ssh` in batch mode). A key with a passphrase must be loaded in your SSH agent (`ssh-add <key>`, again after every reboot). The account must be able to run PHP CLI, `mysql` and `mysqldump`. The scans only read; anything that writes asks for your confirmation first.
+
+AI providers are optional: everything except the chat works without them. To use the assistant, set one up in **Settings → AI** (see *AI providers* below).
+
+### Update
+
+Installed from a package: download the newer `.deb` and run `sudo apt install ./smc-m2-scanner_<v>_amd64.deb` again, or extract the newer `.tar.gz` and run its `./install.sh`. Built from source:
+
+```bash
+cd magento2-security-scanner
+git pull && ./scripts/install.sh
+```
+
+Your configuration and data are kept. If the app is running, restart it to use the new version.
 
 ## Features
 
@@ -81,7 +162,7 @@ Start it from the applications menu (**SMCstylus M2 Scaner**) or with `SMCstylus
 
 <sub>An Action Card: the exact commands, and nothing runs until you press Approve.</sub>
 
-- **IP Scanner**: the activity of an IP in the site's access logs (and archives), where it comes from, suspicious signals and recent requests; blocking/unblocking in `.htaccess` with a copy, verification and automatic restore. Any IP in a table links to this page.
+- **IP Scanner**: the activity of an IP in the site's access logs (and archives), where it comes from, suspicious signals and recent requests; blocking/unblocking in `.htaccess` with a copy, verification and automatic restore. Any IP in a table links to this page. When a site is opened the app only checks whether the blocks it manages are in an older form that can be bypassed; if so it warns and shows **Update .htaccess blocks** here, which rewrites them only after you confirm.
 - **Cache Management**: the same page as in the Magento admin: the cache types with their state (ENABLED / DISABLED / INVALIDATED), Refresh / Enable / Disable on the ticked ones, Flush Magento Cache, Flush Cache Storage and the additional flushes (images, JS/CSS, static files), with an explanation of each button and its impact.
 - **AI texts** and **Reviews**: see below.
 - **Journal**: what happened in the session; the full file is in `~/.local/share/smc-m2-scanner/logs/`.
@@ -435,7 +516,7 @@ The sites are production, so:
   propose;
 - `remote_read` accepts only commands from an allow-list, without redirections
   or substitutions; `db_query` only `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`;
-- all the shipped scans are strictly read-only;
+- all the shipped scans are strictly read-only, and opening a site or the scheduled scan never writes to the server;
 - the configuration is written with `600` permissions (it contains keys).
 
 
@@ -454,10 +535,15 @@ Site profiles (hosts, `sql_host`, `docker:` hosts) are described under *Site pro
 
 ## Uninstall
 
+`.deb`: `sudo apt remove smc-m2-scanner`. `.tar.gz` or source install:
+
 ```bash
-rm -f ~/.local/bin/SMCstylus-m2-scaner
-rm -f ~/.local/share/applications/smc-m2-scanner.desktop
-rm -f ~/.local/share/icons/hicolor/*/apps/smc-m2-scanner.png
+./install.sh --uninstall            # or ./scripts/install.sh --uninstall from a source checkout
+```
+
+It removes the binary, the menu entry and the icons only — never your configuration or data. To remove those too:
+
+```bash
 rm -rf ~/.config/smc-m2-scanner
 ```
 
