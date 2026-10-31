@@ -567,9 +567,11 @@ Command line: `SMCstylus-m2-scaner --scan <site>` (or `smcstylus-m2-scaner --sca
 ## Links
 
 - Repository: <https://github.com/smcstylus/magento2-security-scanner>
-- Changelog: <https://github.com/smcstylus/magento2-security-scanner/blob/main/CHANGELOG.md>
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
 - Issues: <https://github.com/smcstylus/magento2-security-scanner/issues>
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Third-party parts (Remix Icon, Apache-2.0) and the Rust dependencies are listed in [NOTICE](NOTICE).
+MIT. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for the parts that come from others.
+
+© Mihai Calin Simion · [simion.mihai.calin@gmail.com](mailto:simion.mihai.calin@gmail.com) · [smcstylus.com](https://smcstylus.com) · [github.com/smcstylus](https://github.com/smcstylus)
