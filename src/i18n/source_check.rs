@@ -1,7 +1,7 @@
 // SMCstylus M2 Scaner – translation coverage checks over the source code.
 //
-// @author    Mihai Calin Simion <simion.mihai.calin@gmail.com> | https://smcstylus.com
-// @copyright Copyright (c) 2026 Mihai Calin Simion
+// @author    Mihai-Călin SIMION <smcstylus@gmail.com> | https://www.smcstylus.com
+// @copyright Copyright (c) 2026 Mihai-Călin SIMION
 // @license   MIT, see the LICENSE file
 // @link      https://github.com/smcstylus/magento2-security-scanner
 //! Test-only: scans `src/**/*.rs` for the English source texts passed to
@@ -309,7 +309,7 @@ fn every_source_text_has_a_romanian_translation() {
 /// Romanian text allowed in non-test string literals: (file, fragment).
 const ALLOWED_RO: &[(&str, &str)] = &[
     ("src/app.rs", "Română"),             // the language's own name in the language selector
-    ("src/app.rs", "Mihai Călin Simion"), // the author's name in the assistant's prompt
+    ("src/app.rs", "Mihai-Călin SIMION"), // the author's name in the assistant's prompt
 ];
 
 #[test]
